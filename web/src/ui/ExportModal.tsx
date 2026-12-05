@@ -192,9 +192,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-xl overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950 text-zinc-100 shadow-2xl">
+      <div className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950 text-zinc-100 shadow-2xl">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-zinc-800/90 px-4 py-3">
+        <div className="flex shrink-0 items-center justify-between border-b border-zinc-800/90 px-4 py-3">
           <div className="flex items-center gap-2">
             <Clapperboard className="h-4 w-4 text-amber-400" />
             <h2 className="text-sm font-semibold tracking-tight">Export Video / Render Studio</h2>
@@ -210,7 +210,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         </div>
 
         {/* Mode Tabs */}
-        <div className="grid grid-cols-2 gap-1 border-b border-zinc-800/80 bg-zinc-900/60 p-1.5">
+        <div className="grid shrink-0 grid-cols-2 gap-1 border-b border-zinc-800/80 bg-zinc-900/60 p-1.5">
           <button
             type="button"
             disabled={rendering}
@@ -239,7 +239,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           </button>
         </div>
 
-        <div className="max-h-[78vh] space-y-4 overflow-y-auto p-4 text-xs">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 text-xs">
           {tab === 'studio' ? (
             <>
               {/* Color & Quality Callout */}

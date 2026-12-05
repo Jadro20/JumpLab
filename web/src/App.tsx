@@ -20,6 +20,7 @@ import {
   Video,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { ClipRecorder } from './engine/ClipRecorder';
 import { StudioExportResult } from './engine/StudioExporter';
@@ -54,8 +55,12 @@ import {
 } from './ui/api';
 import { BookmarksModal } from './ui/BookmarksModal';
 import { ExportModal, LiveRecordLaunchConfig } from './ui/ExportModal';
-import { GhostBadgesOverlay } from './ui/GhostBadgesOverlay';
-import { formatRunTime, JumpHud } from './ui/JumpHud';
+import {
+  GhostBadges3DLayer,
+  GhostBadgesOverlay,
+  ShotCadencePill,
+} from './ui/GhostBadgesOverlay';
+import { formatRunTime, JumpCrosshairOverlay, JumpHud } from './ui/JumpHud';
 import { RecapModal } from './ui/RecapModal';
 import { RunLoaderModal } from './ui/RunLoaderModal';
 import {
@@ -187,6 +192,8 @@ export const App: React.FC = () => {
   const [bookmarks, setBookmarks] = useState<JumpBookmark[]>(() => loadBookmarks());
   const [loaderOpen, setLoaderOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsDockLeft, setSettingsDockLeft] = useState(false);
+  const [audioMixerOpen, setAudioMixerOpen] = useState(false);
   const [recapOpen, setRecapOpen] = useState(false);
   const [bookmarksOpen, setBookmarksOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
@@ -196,6 +203,40 @@ export const App: React.FC = () => {
   const [toastInfo, setToastInfo] = useState<string | null>(null);
   const [busyStatus, setBusyStatus] = useState<{ message: string; percent?: number } | null>(null);
   const [toastError, setToastError] = useState<string | null>(null);
+
+  // Ensure full-backdrop modals always dismiss docked side drawers cleanly
+  useEffect(() => {
+    if (loaderOpen || recapOpen || bookmarksOpen || exportOpen) {
+      setAudioMixerOpen(false);
+      setSettingsOpen(false);
+    }
+  }, [loaderOpen, recapOpen, bookmarksOpen, exportOpen]);
+
+  // Dismiss Audio Mixer on Escape
+  useEffect(() => {
+    if (!audioMixerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAudioMixerOpen(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [audioMixerOpen]);
+
+  const toggleAudioMixer = useCallback(() => {
+    setAudioMixerOpen((prev) => {
+      const next = !prev;
+      if (next) setSettingsOpen(false);
+      return next;
+    });
+  }, []);
+
+  const toggleSettingsDrawer = useCallback(() => {
+    setSettingsOpen((prev) => {
+      const next = !prev;
+      if (next) setAudioMixerOpen(false);
+      return next;
+    });
+  }, []);
 
   const initialSettingsRef = useRef(viewerSettings);
 
@@ -974,33 +1015,97 @@ export const App: React.FC = () => {
   const primaryComparison =
     analytics.comparisons.find((c, i) => i !== activeRefSlot && c !== null) ?? null;
 
+  const hasToast = Boolean(toastError || toastInfo || busyStatus);
+  const toastStackNode = hasToast ? (
+    <>
+      {toastError && (
+        <div
+          data-hud-panel="toast-error"
+          className="pointer-events-auto flex max-w-lg items-center gap-3 rounded-lg border border-rose-500/40 bg-rose-950/95 px-3.5 py-2 text-xs text-rose-200 shadow-lg"
+        >
+          <span>{toastError}</span>
+          <button
+            type="button"
+            aria-label="Dismiss error"
+            onClick={() => setToastError(null)}
+            className="shrink-0 text-rose-300 hover:text-white"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+      {toastInfo && (
+        <div
+          data-hud-panel="toast-info"
+          className="pointer-events-none flex max-w-lg items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-950/95 px-3.5 py-1.5 text-xs text-emerald-200 shadow-lg"
+        >
+          <span>{toastInfo}</span>
+        </div>
+      )}
+      {busyStatus && (
+        <div
+          data-hud-panel="toast-busy"
+          className="pointer-events-none w-96 max-w-[90vw] rounded-lg border border-amber-500/40 bg-zinc-950/95 p-2.5 shadow-xl backdrop-blur"
+        >
+          <div className="flex items-center gap-2 text-xs text-amber-200">
+            <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+            <span className="truncate">{busyStatus.message}</span>
+          </div>
+          {typeof busyStatus.percent === 'number' && (
+            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+              <div
+                className="h-full bg-amber-500 transition-all duration-150"
+                style={{ width: `${Math.min(100, Math.max(2, busyStatus.percent))}%` }}
+              />
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  ) : null;
+
+  const settingsDrawerNode = (
+    <SettingsModal
+      onServerConfigSaved={() => rendererRef.current?.getSoundEngine().refreshSamples()}
+      previewAudio={previewAudio}
+      open={settingsOpen}
+      dockLeft={settingsDockLeft}
+      onToggleDock={() => setSettingsDockLeft((p) => !p)}
+      onClose={() => setSettingsOpen(false)}
+      viewerSettings={viewerSettings}
+      onChangeViewerSettings={updateViewerSettings}
+      slotMetas={slotMetas}
+      refSlot={activeRefSlot}
+    />
+  );
+
   return (
     <div
-      className="flex h-screen w-screen flex-col bg-zinc-950 text-zinc-100"
+      className="flex h-screen w-screen flex-col overflow-hidden bg-zinc-950 text-zinc-100"
       onDragOver={(e) => e.preventDefault()}
       onDrop={handleDrop}
     >
-      {/* Top Toolbar */}
-      <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-zinc-800 bg-zinc-950 px-3 text-xs">
-        <div className="flex items-center gap-2.5">
-          <div className="flex items-center gap-2 font-bold tracking-tight text-zinc-100">
-            <span className="inline-flex h-6 w-6 items-center justify-center rounded bg-amber-500 text-[11px] font-black text-zinc-950">
+      {/* Top Toolbar: strictly single-row at 1280x720 and 1920x1080 with zero wrapping or clipping */}
+      <header className="relative z-30 flex h-11 shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-zinc-800 bg-zinc-950 px-2.5 text-xs">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5 font-bold tracking-tight text-zinc-100">
+            <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded bg-amber-500 text-[11px] font-black text-zinc-950">
               SV
             </span>
-            <span className="hidden lg:inline">TF2 Jump SyncView</span>
+            <span className="hidden whitespace-nowrap 2xl:inline">TF2 Jump SyncView</span>
           </div>
 
           <button
             type="button"
             onClick={() => setLoaderOpen(true)}
-            className="flex items-center gap-1.5 rounded-md bg-amber-500 px-2.5 py-1 font-semibold text-zinc-950 hover:bg-amber-400"
+            className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-amber-500 px-2.5 py-1 font-semibold text-zinc-950 hover:bg-amber-400"
           >
-            <FolderOpen className="h-3.5 w-3.5" />
+            <FolderOpen className="h-3.5 w-3.5 shrink-0" />
             Load Runs
           </button>
 
           {/* Primary 3-Mode Switcher */}
-          <div className="flex items-center rounded-md border border-zinc-800 bg-zinc-900 p-0.5">
+          <div className="flex shrink-0 items-center rounded-md border border-zinc-800 bg-zinc-900 p-0.5">
             {(
               [
                 ['dual-pov', Columns2, 'Dual POV'],
@@ -1012,31 +1117,34 @@ export const App: React.FC = () => {
                 key={mode}
                 type="button"
                 onClick={() => updateViewerSettings({ viewMode: mode })}
-                className={`flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold transition ${
+                className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 py-1 text-[11px] font-semibold transition ${
                   viewerSettings.viewMode === mode
                     ? 'bg-zinc-700 text-amber-400'
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                <Icon className="h-3.5 w-3.5" />
+                <Icon className="h-3.5 w-3.5 shrink-0" />
                 <span className="hidden sm:inline">{label}</span>
               </button>
             ))}
           </div>
 
           {hud?.mapName && (
-            <span className="hidden xl:inline-block rounded border border-zinc-800 bg-zinc-900 px-2 py-0.5 font-mono text-[11px] text-zinc-300">
+            <span
+              title={hud.mapName}
+              className="hidden max-w-[180px] shrink-0 truncate rounded border border-zinc-800 bg-zinc-900 px-2 py-0.5 font-mono text-[11px] text-zinc-300 2xl:inline-block"
+            >
               {hud.mapName}
             </span>
           )}
         </div>
 
         {/* Right Controls */}
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1">
           {/* Dual POV Layout sub-controls */}
           {viewerSettings.viewMode === 'dual-pov' && (
             <>
-              <div className="flex items-center rounded-md border border-zinc-800 bg-zinc-900 p-0.5">
+              <div className="flex shrink-0 items-center rounded-md border border-zinc-800 bg-zinc-900 p-0.5">
                 {(
                   [
                     ['side-by-side', Columns2, 'Side-by-Side Dual POV'],
@@ -1048,6 +1156,7 @@ export const App: React.FC = () => {
                     key={mode}
                     type="button"
                     title={label}
+                    aria-label={label}
                     onClick={() => updateViewerSettings({ layout: mode })}
                     className={`rounded p-1 transition ${
                       viewerSettings.layout === mode
@@ -1063,17 +1172,18 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 title="Show Opponent Ghost inside Dual POV panes"
+                aria-label="Toggle Opponent Ghosts"
                 onClick={() =>
                   updateViewerSettings({ showGhostInDual: !viewerSettings.showGhostInDual })
                 }
-                className={`rounded-md border px-2 py-1 text-[11px] font-medium transition ${
+                className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border p-1.5 text-[11px] font-medium transition 2xl:px-2 2xl:py-1 ${
                   viewerSettings.showGhostInDual
                     ? 'border-sky-500/50 bg-sky-500/20 text-sky-300'
                     : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                <Ghost className="inline h-3.5 w-3.5 mr-1" />
-                Ghosts
+                <Ghost className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden 2xl:inline">Ghosts</span>
               </button>
             </>
           )}
@@ -1092,14 +1202,21 @@ export const App: React.FC = () => {
                   viewerSettings.ghostChamsMode === 'standard' ? 'normal' : 'standard',
               })
             }
-            className={`rounded-md border px-2 py-1 text-[11px] font-medium transition ${
+            className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2 py-1 text-[11px] font-medium transition ${
               viewerSettings.ghostChamsMode === 'standard'
                 ? 'border-emerald-500/50 bg-emerald-500/20 text-emerald-300'
                 : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            <User className="inline h-3.5 w-3.5 mr-1" />
-            {viewerSettings.ghostChamsMode === 'standard' ? 'TF2 Models' : 'Chams'}
+            <User className="h-3.5 w-3.5 shrink-0" />
+            {viewerSettings.ghostChamsMode === 'standard' ? (
+              <>
+                <span className="2xl:hidden">TF2</span>
+                <span className="hidden 2xl:inline">TF2 Models</span>
+              </>
+            ) : (
+              <span>Chams</span>
+            )}
           </button>
 
           <button
@@ -1110,79 +1227,91 @@ export const App: React.FC = () => {
               const next = order[(order.indexOf(viewerSettings.trailMode) + 1) % order.length];
               updateViewerSettings({ trailMode: next });
             }}
-            className={`rounded-md border px-2 py-1 text-[11px] font-medium transition ${
+            className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2 py-1 text-[11px] font-medium transition ${
               viewerSettings.trailMode !== 'none'
                 ? 'border-emerald-500/50 bg-emerald-500/20 text-emerald-300'
                 : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            <Route className="inline h-3.5 w-3.5 mr-1" />
-            Trails: {viewerSettings.trailMode === 'none' ? 'Off' : viewerSettings.trailMode}
+            <Route className="h-3.5 w-3.5 shrink-0" />
+            <span>Trails: {viewerSettings.trailMode === 'none' ? 'Off' : viewerSettings.trailMode}</span>
           </button>
 
-          <button type="button" title="Cycle shot tracers and impact marks" className="rounded border border-zinc-700 px-2 py-1 text-[11px]"
+          <button
+            type="button"
+            title="Cycle shot tracers and impact marks"
+            className="shrink-0 whitespace-nowrap rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] font-medium text-zinc-200 hover:border-zinc-500"
             onClick={() => {
-              const modes: TrailWindowMode[] = ['10s','full','none'];
-              updateViewerSettings({ tracerMode: modes[(modes.indexOf(viewerSettings.tracerMode)+1)%3] });
-            }}>Tracers: {viewerSettings.tracerMode === 'none' ? 'Off' : viewerSettings.tracerMode}</button>
+              const modes: TrailWindowMode[] = ['10s', 'full', 'none'];
+              updateViewerSettings({
+                tracerMode: modes[(modes.indexOf(viewerSettings.tracerMode) + 1) % 3],
+              });
+            }}
+          >
+            Tracers: {viewerSettings.tracerMode === 'none' ? 'Off' : viewerSettings.tracerMode}
+          </button>
 
           <button
             type="button"
             disabled={!hasRuns}
             title="Open Run Recap & Time-Loss Analysis"
+            aria-label="Run Recap"
             onClick={() => setRecapOpen(true)}
-            className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] font-medium text-zinc-300 hover:border-amber-500/50 hover:text-amber-300 disabled:opacity-40"
+            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-zinc-800 bg-zinc-900 p-1.5 text-[11px] font-medium text-zinc-300 hover:border-amber-500/50 hover:text-amber-300 disabled:opacity-40 2xl:px-2 2xl:py-1"
           >
-            <BarChart3 className="inline h-3.5 w-3.5 mr-1" />
-            <span className="hidden md:inline">Recap</span>
+            <BarChart3 className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden 2xl:inline">Recap</span>
           </button>
 
           <button
             type="button"
             title="Toggle Fullbright Lighting (mat_fullbright)"
+            aria-label="Toggle Fullbright"
             onClick={() =>
               updateViewerSettings({ fullbright: !viewerSettings.fullbright })
             }
-            className={`rounded-md border px-2 py-1 text-[11px] font-medium transition ${
+            className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border p-1.5 text-[11px] font-medium transition 2xl:px-2 2xl:py-1 ${
               viewerSettings.fullbright
                 ? 'border-amber-500/50 bg-amber-500/20 text-amber-300'
                 : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            <Sun className="inline h-3.5 w-3.5 mr-1" />
-            <span className="hidden md:inline">Fullbright</span>
+            <Sun className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden 2xl:inline">Fullbright</span>
           </button>
 
           <button
             type="button"
             title="Toggle Trigger Wireframes (Cyan = Teleport, Green = Trigger)"
+            aria-label="Toggle Triggers"
             onClick={() =>
               updateViewerSettings({ showTriggers: !viewerSettings.showTriggers })
             }
-            className={`rounded-md border px-2 py-1 text-[11px] font-medium transition ${
+            className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border p-1.5 text-[11px] font-medium transition 2xl:px-2 2xl:py-1 ${
               viewerSettings.showTriggers
                 ? 'border-sky-500/50 bg-sky-500/20 text-sky-300'
                 : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            <Layers className="inline h-3.5 w-3.5 mr-1" />
-            <span className="hidden md:inline">Triggers</span>
+            <Layers className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden 2xl:inline">Triggers</span>
           </button>
 
           <button
             type="button"
             title="Toggle Playerclip Brush Wireframes (Pink = toolsplayerclip)"
+            aria-label="Toggle Playerclips"
             onClick={() =>
               updateViewerSettings({ showPlayerclips: !viewerSettings.showPlayerclips })
             }
-            className={`rounded-md border px-2 py-1 text-[11px] font-medium transition ${
+            className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border p-1.5 text-[11px] font-medium transition 2xl:px-2 2xl:py-1 ${
               viewerSettings.showPlayerclips
                 ? 'border-pink-500/50 bg-pink-500/20 text-pink-300'
                 : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            <Box className="inline h-3.5 w-3.5 mr-1" />
-            <span className="hidden lg:inline">Clips</span>
+            <Box className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden 2xl:inline">Clips</span>
           </button>
 
           <button
@@ -1192,10 +1321,11 @@ export const App: React.FC = () => {
                 ? 'Unmute Weapon & Detonation Sounds (M)'
                 : 'Mute Weapon & Detonation Sounds (M)'
             }
+            aria-label={viewerSettings.soundMuted ? 'Unmute audio' : 'Mute audio'}
             onClick={() =>
               updateViewerSettings({ soundMuted: !viewerSettings.soundMuted })
             }
-            className={`rounded-md border p-1.5 transition ${
+            className={`shrink-0 rounded-md border p-1.5 transition ${
               !viewerSettings.soundMuted
                 ? 'border-zinc-700 bg-zinc-900 text-zinc-200 hover:bg-zinc-800'
                 : 'border-zinc-800 bg-zinc-900 text-zinc-500 hover:text-zinc-300'
@@ -1208,18 +1338,23 @@ export const App: React.FC = () => {
             )}
           </button>
 
-          <div>
-            <button type="button" popoverTarget="audio-mixer" aria-label="Audio mixer"
-              className="rounded border border-zinc-700 px-1.5 py-1 text-[11px] hover:border-amber-400">Mix ▾</button>
-            <div id="audio-mixer" popover="auto" aria-label="Audio mixer"
-              className="fixed inset-auto right-3 top-12 z-50 m-0 max-h-[80vh] w-[min(340px,94vw)] overflow-y-auto rounded-lg border border-zinc-700 bg-zinc-950 p-3 shadow-xl">
-              <h2 className="mb-2 text-sm font-semibold text-amber-300">Audio mixer</h2>
-              <AudioSettings settings={viewerSettings} onChange={updateViewerSettings} preview={previewAudio}/>
-            </div>
-          </div>
+          <button
+            type="button"
+            aria-label="Audio mixer"
+            aria-expanded={audioMixerOpen}
+            aria-controls="audio-mixer"
+            onClick={toggleAudioMixer}
+            className={`shrink-0 whitespace-nowrap rounded-md border px-2 py-1 text-[11px] font-medium transition ${
+              audioMixerOpen
+                ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                : 'border-zinc-700 bg-zinc-900 text-zinc-200 hover:border-amber-400'
+            }`}
+          >
+            Mix ▾
+          </button>
 
           {hud && (
-            <span className="hidden sm:inline-block font-mono text-[11px] text-zinc-500 tabular-nums">
+            <span className="hidden shrink-0 whitespace-nowrap font-mono text-[11px] text-zinc-500 tabular-nums xl:inline-block">
               {hud.fps} FPS
             </span>
           )}
@@ -1232,24 +1367,25 @@ export const App: React.FC = () => {
                 ? 'Stop recording & download clip'
                 : 'Export / Render Studio (1080p / 1440p / 4K YouTube export or Quick Live Record)'
             }
+            aria-label={isRecording ? 'Stop recording' : 'Export video'}
             onClick={handleExportButtonClick}
-            className={`flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition disabled:opacity-40 ${
+            className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border text-[11px] font-medium transition disabled:opacity-40 ${
               isRecording
-                ? 'border-rose-500 bg-rose-500/25 text-rose-200 animate-pulse'
-                : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-amber-500/50 hover:text-amber-300'
+                ? 'border-rose-500 bg-rose-500/25 px-2 py-1 text-rose-200 animate-pulse'
+                : 'border-zinc-800 bg-zinc-900 p-1.5 text-zinc-300 hover:border-amber-500/50 hover:text-amber-300 2xl:px-2 2xl:py-1'
             }`}
           >
             {isRecording ? (
               <>
-                <Circle className="h-3 w-3 fill-rose-500 text-rose-500" />
+                <Circle className="h-3 w-3 shrink-0 fill-rose-500 text-rose-500" />
                 <span className="font-mono tabular-nums">
                   REC {formatRunTime(recordingSec).slice(0, 4)}
                 </span>
               </>
             ) : (
               <>
-                <Video className="h-3.5 w-3.5" />
-                <span className="hidden xl:inline">Export</span>
+                <Video className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden 2xl:inline">Export</span>
               </>
             )}
           </button>
@@ -1257,8 +1393,9 @@ export const App: React.FC = () => {
           <button
             type="button"
             title="Jump & Camera Bookmarks (B)"
+            aria-label="Bookmarks"
             onClick={() => setBookmarksOpen(true)}
-            className="relative rounded-md border border-zinc-800 bg-zinc-900 p-1.5 text-zinc-300 hover:border-amber-500/50 hover:text-amber-300"
+            className="relative shrink-0 rounded-md border border-zinc-800 bg-zinc-900 p-1.5 text-zinc-300 hover:border-amber-500/50 hover:text-amber-300"
           >
             <Bookmark className="h-3.5 w-3.5" />
             {bookmarks.length > 0 && (
@@ -1271,237 +1408,355 @@ export const App: React.FC = () => {
           <button
             type="button"
             title="Settings"
-            onClick={() => setSettingsOpen(true)}
-            className="rounded-md border border-zinc-800 bg-zinc-900 p-1.5 text-zinc-300 hover:bg-zinc-800"
+            aria-label="Settings"
+            aria-expanded={settingsOpen}
+            onClick={toggleSettingsDrawer}
+            className={`shrink-0 rounded-md border p-1.5 transition ${
+              settingsOpen
+                ? 'border-cyan-400/70 bg-cyan-500/20 text-cyan-200'
+                : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
+            }`}
           >
             <Settings className="h-3.5 w-3.5" />
           </button>
         </div>
       </header>
 
-      {/* Main Single-Canvas WebGL2 Viewport */}
-      <main className="relative flex-1 overflow-hidden bg-zinc-950">
+      {/* Main Single-Canvas WebGL2 Viewport + Non-Overlapping Safe-Area Overlay Stage */}
+      <main className="relative min-h-0 flex-1 overflow-hidden bg-zinc-950">
         <canvas ref={canvasRef} className="block h-full w-full" />
 
-        {/* Jump HUD Overlay */}
+        {/* Layer 1 (z-10): Canvas-aligned Crosshairs / Split Divider & Clamped 3D Ghost Nametags */}
         {hud && hasRuns && !hideHud && (
-          <JumpHud
-            viewMode={viewerSettings.viewMode}
-            layout={viewerSettings.layout}
-            povSlot={viewerSettings.povSlot}
-            refSlot={activeRefSlot}
-            slotMetas={slotMetas}
-            slotColors={viewerSettings.slotColors}
-            states={hud.states}
-            relativeTick={hud.clock.relativeTick}
-            offsets={hud.clock.offsets}
-            tickRate={hud.clock.tickRate}
-            onSetRefSlot={handleSetRefSlot}
-          />
+          <>
+            <JumpCrosshairOverlay
+              viewMode={viewerSettings.viewMode}
+              layout={viewerSettings.layout}
+              povSlot={viewerSettings.povSlot}
+              slotMetas={slotMetas}
+              states={hud.states}
+            />
+            <GhostBadges3DLayer
+              renderer={rendererRef.current}
+              showNametags={viewerSettings.showNametags}
+              nametagScale={viewerSettings.nametagScale}
+              nametagCompact={viewerSettings.nametagCompact}
+            />
+          </>
         )}
 
-        {/* 3D-Projected Ghost Badges (240 FPS direct-DOM), Telemetry Strip & Shared Race Controls */}
-        {hud && hasRuns && !hideHud && (
-          <GhostBadgesOverlay
-            settings={viewerSettings}
-            onSettings={updateViewerSettings}
-            renderer={rendererRef.current}
-            viewMode={viewerSettings.viewMode}
-            showNametags={viewerSettings.showNametags}
-            nametagScale={viewerSettings.nametagScale}
-            nametagCompact={viewerSettings.nametagCompact}
-            slotMetas={slotMetas}
-            slotColors={viewerSettings.slotColors}
-            slotModelOverrides={viewerSettings.slotModelOverrides}
-            refSlot={activeRefSlot}
-            states={hud.states}
-            liveTimeGaps={hud.liveTimeGaps}
-            relativeTick={hud.clock.relativeTick}
-            offsets={hud.clock.offsets}
-            tickRate={hud.clock.tickRate}
-            povSlot={viewerSettings.povSlot}
-            sharedCameraMode={viewerSettings.sharedCameraMode}
-            chaseSlot={viewerSettings.chaseSlot}
-            pointerLocked={hud.pointerLocked}
-            freeCamSpeed={hud.freeCamSpeed}
-            trailsActive={viewerSettings.trailMode !== 'none'}
-            cameraKeyframes={hud.cameraKeyframes}
-            cameraPathActive={hud.cameraPathActive}
-            recentShotEvent={hud.recentShotEvent}
-            recentShotSlot={hud.recentShotSlot}
-            droneVersion={viewerSettings.droneVersion}
-            dronePreset={viewerSettings.dronePreset}
-            droneStatus={hud.droneStatus}
-            droneMetrics={hud.droneMetrics}
-            droneHasNudge={hud.droneHasNudge}
-            rocketPovEnabled={viewerSettings.rocketPovEnabled}
-            rocketPovFraming={viewerSettings.rocketPovFraming}
-            onRocketPovFramingChange={(rocketPovFraming) => updateViewerSettings({ rocketPovFraming })}
-            rocketPovDisabledCues={viewerSettings.rocketPovDisabledCues}
-            activeSyncCues={hud.activeSyncCues}
-            activeSyncRunId={hud.activeSyncRunId}
-            rocketPovActive={hud.rocketPovActive}
-            onEnterPovSlot={(idx) =>
-              updateViewerSettings({ viewMode: 'pov-ghost', povSlot: idx })
-            }
-            onSelectSharedCameraMode={(mode) =>
-              updateViewerSettings({ viewMode: 'shared-world', sharedCameraMode: mode })
-            }
-            onChaseSlot={(idx) =>
-              updateViewerSettings({
-                viewMode: 'shared-world',
-                sharedCameraMode: 'chase',
-                chaseSlot: idx,
-              })
-            }
-            onDroneSlot={(idx) =>
-              updateViewerSettings({
-                viewMode: 'shared-world',
-                sharedCameraMode: 'drone',
-                chaseSlot: idx,
-              })
-            }
-            onTeleportToSlot={(idx) => rendererRef.current?.teleportFreeCamToSlot(idx)}
-            onRemoveSlot={handleRemoveSlot}
-            onSetRefSlot={handleSetRefSlot}
-            onChangeSlotColor={handleChangeSlotColor}
-            onChangeSlotModelOverride={(idx, ov: SlotModelOverride) => {
-              const next = [...viewerSettings.slotModelOverrides];
-              while (next.length < MAX_RUN_SLOTS) next.push('global');
-              next[idx] = ov;
-              updateViewerSettings({ slotModelOverrides: next });
-            }}
-            onAddCameraKeyframe={handleAddCameraKeyframe}
-            onRemoveCameraKeyframe={(id) => rendererRef.current?.removeCameraKeyframe(id)}
-            onJumpCameraKeyframe={(id) => rendererRef.current?.jumpToCameraKeyframe(id)}
-            onClearCameraKeyframes={() => rendererRef.current?.clearCameraKeyframes()}
-            onToggleCameraPath={(active) => rendererRef.current?.setCameraPathActive(active)}
-            onChangeDroneVersion={(ver) => updateViewerSettings({ droneVersion: ver })}
-            onChangeDronePreset={(preset) => updateViewerSettings({ dronePreset: preset })}
-            onResetDroneNudge={() => rendererRef.current?.resetDroneNudge()}
-            onToggleRocketPov={(enabled) => updateViewerSettings({ rocketPovEnabled: enabled })}
-            onToggleRocketPovCue={(cueKey) => {
-              const cur = viewerSettings.rocketPovDisabledCues;
-              const next = cur.includes(cueKey)
-                ? cur.filter((k) => k !== cueKey)
-                : [...cur, cueKey];
-              updateViewerSettings({ rocketPovDisabledCues: next });
-            }}
-            onSetAllRocketPovCues={(runId: string, cues: SyncCameraCue[], enableAll: boolean) => {
-              const prefix = `${runId}:`;
-              const others = viewerSettings.rocketPovDisabledCues.filter(
-                (k) => !k.startsWith(prefix),
-              );
-              const next = enableAll
-                ? others
-                : [...others, ...cues.map((c) => `${runId}:${c.id}`)];
-              updateViewerSettings({ rocketPovDisabledCues: next });
-            }}
-            onJumpToSyncCue={(cue: SyncCameraCue) => {
-              const eng = rendererRef.current;
-              if (!eng) return;
-              const droneSlot = viewerSettings.chaseSlot;
-              const off = eng.clock.offsets[droneSlot] || 0;
-              const targetRelTick = Math.round(
-                (cue.firstSpawnRelSec - 0.45) * eng.clock.tickRate - off,
-              );
-              eng.clock.seekRelativeTick(targetRelTick);
-              eng.emitHudNow();
-            }}
-          />
-        )}
+        {/* Layer 2 (z-20): Deterministic Flex Safe-Area Overlay Stage (Left Drawer | Center HUD Stage | Right Drawer) */}
+        <div className="pointer-events-none absolute inset-0 z-20 flex min-h-0 min-w-0 overflow-hidden">
+          {/* Left Side Drawer Slot (Settings when docked left) */}
+          {settingsOpen && settingsDockLeft && (
+            <div className="h-full shrink-0 p-2 pr-0">{settingsDrawerNode}</div>
+          )}
 
-        {/* Minimal restore pill when Cinema / Clean HUD mode (Key H) is active */}
-        {hud && hasRuns && hideHud && (
-          <button
-            type="button"
-            onClick={() => setHideHud(false)}
-            className="absolute bottom-3 right-3 z-20 flex items-center gap-1.5 rounded-full border border-zinc-800/80 bg-zinc-950/60 px-2.5 py-1 text-[10px] font-medium text-zinc-400 opacity-50 transition hover:opacity-100 hover:text-zinc-100"
-          >
-            <EyeOff className="h-3 w-3" /> HUD Hidden (Press H)
-          </button>
-        )}
-
-        {/* Empty State Welcome Overlay */}
-        {!hasRuns && !busyStatus && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
-            <div className="pointer-events-auto max-w-md rounded-xl border border-zinc-800/90 bg-zinc-950/90 p-6 text-center shadow-2xl backdrop-blur-md">
-              <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400 border border-amber-500/30">
-                <Ghost className="h-6 w-6" />
+          {/* Center HUD Safe-Area Stage */}
+          <div className="relative h-full min-h-0 min-w-0 flex-1 overflow-hidden">
+            {hud && hasRuns && !hideHud && viewerSettings.viewMode === 'dual-pov' && (
+              <div className="pointer-events-none flex h-full w-full flex-col overflow-hidden">
+                {toastStackNode && (
+                  <div className="flex shrink-0 flex-col items-center gap-1 px-3 pt-2">
+                    {toastStackNode}
+                  </div>
+                )}
+                <div className="relative min-h-0 flex-1">
+                  <JumpHud
+                    viewMode={viewerSettings.viewMode}
+                    layout={viewerSettings.layout}
+                    povSlot={viewerSettings.povSlot}
+                    refSlot={activeRefSlot}
+                    slotMetas={slotMetas}
+                    slotColors={viewerSettings.slotColors}
+                    states={hud.states}
+                    relativeTick={hud.clock.relativeTick}
+                    offsets={hud.clock.offsets}
+                    tickRate={hud.clock.tickRate}
+                    onSetRefSlot={handleSetRefSlot}
+                    shotCadenceNode={
+                      hud.recentShotEvent ? (
+                        <ShotCadencePill
+                          event={hud.recentShotEvent}
+                          slotIndex={hud.recentShotSlot}
+                          slotColors={viewerSettings.slotColors}
+                        />
+                      ) : undefined
+                    }
+                  />
+                </div>
               </div>
-              <h1 className="text-base font-bold text-zinc-100">
-                Zero-Drift Local 3D Jump Comparison
-              </h1>
-              <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
-                Browse Tempus2 leaderboards, compare yourself against WR in <b>Dual POV</b>, ride
-                with an in-world <b>Fresnel Ghost</b>, or fly around in <b>Shared Race</b> with up
-                to {MAX_RUN_SLOTS} runs at once.
-              </p>
-              <div className="mt-4 flex justify-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setLoaderOpen(true)}
-                  className="rounded-md bg-amber-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-amber-400"
-                >
-                  Open Tempus Browser
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSettingsOpen(true)}
-                  className="rounded-md border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-800"
-                >
-                  Settings
-                </button>
-              </div>
-              <div className="mt-4 text-[11px] text-zinc-500">
-                Shortcuts: <kbd className="rounded bg-zinc-800 px-1">Space</kbd> Play ·{' '}
-                <kbd className="rounded bg-zinc-800 px-1">,</kbd>/<kbd className="rounded bg-zinc-800 px-1">.</kbd>{' '}
-                ±1 Tick · <kbd className="rounded bg-zinc-800 px-1">S</kbd> Sync Here ·{' '}
-                <kbd className="rounded bg-zinc-800 px-1">M</kbd> Mute ·{' '}
-                <kbd className="rounded bg-zinc-800 px-1">R</kbd> Reset
-              </div>
-            </div>
-          </div>
-        )}
+            )}
 
-        {/* Live Progress Toast */}
-        {busyStatus && (
-          <div className="absolute bottom-4 left-1/2 z-30 w-96 max-w-[90vw] -translate-x-1/2 rounded-lg border border-amber-500/40 bg-zinc-950/95 p-3 shadow-xl backdrop-blur">
-            <div className="flex items-center gap-2 text-xs text-amber-200">
-              <Loader2 className="h-4 w-4 animate-spin shrink-0" />
-              <span className="truncate">{busyStatus.message}</span>
-            </div>
-            {typeof busyStatus.percent === 'number' && (
-              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
-                <div
-                  className="h-full bg-amber-500 transition-all duration-150"
-                  style={{ width: `${Math.min(100, Math.max(2, busyStatus.percent))}%` }}
+            {hud &&
+              hasRuns &&
+              !hideHud &&
+              (viewerSettings.viewMode === 'pov-ghost' ||
+                viewerSettings.viewMode === 'shared-world') && (
+                <GhostBadgesOverlay
+                  settings={viewerSettings}
+                  onSettings={updateViewerSettings}
+                  viewMode={viewerSettings.viewMode}
+                  slotMetas={slotMetas}
+                  slotColors={viewerSettings.slotColors}
+                  slotModelOverrides={viewerSettings.slotModelOverrides}
+                  refSlot={activeRefSlot}
+                  states={hud.states}
+                  liveTimeGaps={hud.liveTimeGaps}
+                  relativeTick={hud.clock.relativeTick}
+                  offsets={hud.clock.offsets}
+                  tickRate={hud.clock.tickRate}
+                  povSlot={viewerSettings.povSlot}
+                  sharedCameraMode={viewerSettings.sharedCameraMode}
+                  chaseSlot={viewerSettings.chaseSlot}
+                  pointerLocked={hud.pointerLocked}
+                  freeCamSpeed={hud.freeCamSpeed}
+                  trailsActive={viewerSettings.trailMode !== 'none'}
+                  cameraKeyframes={hud.cameraKeyframes}
+                  cameraPathActive={hud.cameraPathActive}
+                  recentShotEvent={hud.recentShotEvent}
+                  recentShotSlot={hud.recentShotSlot}
+                  toastNode={toastStackNode}
+                  droneVersion={viewerSettings.droneVersion}
+                  dronePreset={viewerSettings.dronePreset}
+                  droneStatus={hud.droneStatus}
+                  droneMetrics={hud.droneMetrics}
+                  droneHasNudge={hud.droneHasNudge}
+                  rocketPovEnabled={viewerSettings.rocketPovEnabled}
+                  rocketPovFraming={viewerSettings.rocketPovFraming}
+                  onRocketPovFramingChange={(rocketPovFraming) =>
+                    updateViewerSettings({ rocketPovFraming })
+                  }
+                  rocketPovDisabledCues={viewerSettings.rocketPovDisabledCues}
+                  activeSyncCues={hud.activeSyncCues}
+                  activeSyncRunId={hud.activeSyncRunId}
+                  rocketPovActive={hud.rocketPovActive}
+                  onEnterPovSlot={(idx) =>
+                    updateViewerSettings({ viewMode: 'pov-ghost', povSlot: idx })
+                  }
+                  onSelectSharedCameraMode={(mode) =>
+                    updateViewerSettings({ viewMode: 'shared-world', sharedCameraMode: mode })
+                  }
+                  onChaseSlot={(idx) =>
+                    updateViewerSettings({
+                      viewMode: 'shared-world',
+                      sharedCameraMode: 'chase',
+                      chaseSlot: idx,
+                    })
+                  }
+                  onDroneSlot={(idx) =>
+                    updateViewerSettings({
+                      viewMode: 'shared-world',
+                      sharedCameraMode: 'drone',
+                      chaseSlot: idx,
+                    })
+                  }
+                  onTeleportToSlot={(idx) => rendererRef.current?.teleportFreeCamToSlot(idx)}
+                  onRemoveSlot={handleRemoveSlot}
+                  onSetRefSlot={handleSetRefSlot}
+                  onChangeSlotColor={handleChangeSlotColor}
+                  onChangeSlotModelOverride={(idx, ov: SlotModelOverride) => {
+                    const next = [...viewerSettings.slotModelOverrides];
+                    while (next.length < MAX_RUN_SLOTS) next.push('global');
+                    next[idx] = ov;
+                    updateViewerSettings({ slotModelOverrides: next });
+                  }}
+                  onAddCameraKeyframe={handleAddCameraKeyframe}
+                  onRemoveCameraKeyframe={(id) => rendererRef.current?.removeCameraKeyframe(id)}
+                  onJumpCameraKeyframe={(id) => rendererRef.current?.jumpToCameraKeyframe(id)}
+                  onClearCameraKeyframes={() => rendererRef.current?.clearCameraKeyframes()}
+                  onToggleCameraPath={(active) => rendererRef.current?.setCameraPathActive(active)}
+                  onChangeDroneVersion={(ver) => updateViewerSettings({ droneVersion: ver })}
+                  onChangeDronePreset={(preset) => updateViewerSettings({ dronePreset: preset })}
+                  onResetDroneNudge={() => rendererRef.current?.resetDroneNudge()}
+                  onToggleRocketPov={(enabled) =>
+                    updateViewerSettings({ rocketPovEnabled: enabled })
+                  }
+                  onToggleRocketPovCue={(cueKey) => {
+                    const cur = viewerSettings.rocketPovDisabledCues;
+                    const next = cur.includes(cueKey)
+                      ? cur.filter((k) => k !== cueKey)
+                      : [...cur, cueKey];
+                    updateViewerSettings({ rocketPovDisabledCues: next });
+                  }}
+                  onSetAllRocketPovCues={(
+                    runId: string,
+                    cues: SyncCameraCue[],
+                    enableAll: boolean,
+                  ) => {
+                    const prefix = `${runId}:`;
+                    const others = viewerSettings.rocketPovDisabledCues.filter(
+                      (k) => !k.startsWith(prefix),
+                    );
+                    const next = enableAll
+                      ? others
+                      : [...others, ...cues.map((c) => `${runId}:${c.id}`)];
+                    updateViewerSettings({ rocketPovDisabledCues: next });
+                  }}
+                  onJumpToSyncCue={(cue: SyncCameraCue) => {
+                    const eng = rendererRef.current;
+                    if (!eng) return;
+                    const droneSlot = viewerSettings.chaseSlot;
+                    const off = eng.clock.offsets[droneSlot] || 0;
+                    const targetRelTick = Math.round(
+                      (cue.firstSpawnRelSec - 0.45) * eng.clock.tickRate - off,
+                    );
+                    eng.clock.seekRelativeTick(targetRelTick);
+                    eng.emitHudNow();
+                  }}
                 />
+              )}
+
+            {/* Minimal restore pill when Cinema / Clean HUD mode (Key H) is active */}
+            {hud && hasRuns && hideHud && (
+              <div className="pointer-events-none flex h-full w-full flex-col justify-end gap-2 p-3">
+                {toastStackNode && (
+                  <div className="flex flex-col items-center gap-1.5">{toastStackNode}</div>
+                )}
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setHideHud(false)}
+                    className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-zinc-800/80 bg-zinc-950/60 px-2.5 py-1 text-[10px] font-medium text-zinc-400 opacity-50 transition hover:opacity-100 hover:text-zinc-100"
+                  >
+                    <EyeOff className="h-3 w-3" /> HUD Hidden (Press H)
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Empty State Welcome Overlay & Toasts when no runs loaded */}
+            {!hasRuns && (
+              <div className="pointer-events-none flex h-full w-full flex-col items-center justify-between p-4">
+                <div className="flex flex-col items-center gap-1.5">
+                  {toastError && (
+                    <div
+                      data-hud-panel="toast-error"
+                      className="pointer-events-auto flex max-w-lg items-center gap-3 rounded-lg border border-rose-500/40 bg-rose-950/95 px-3.5 py-2 text-xs text-rose-200 shadow-lg"
+                    >
+                      <span>{toastError}</span>
+                      <button
+                        type="button"
+                        onClick={() => setToastError(null)}
+                        className="shrink-0 text-rose-300 hover:text-white"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  )}
+                  {toastInfo && (
+                    <div
+                      data-hud-panel="toast-info"
+                      className="flex max-w-lg items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-950/95 px-3.5 py-1.5 text-xs text-emerald-200 shadow-lg"
+                    >
+                      <span>{toastInfo}</span>
+                    </div>
+                  )}
+                </div>
+
+                {!busyStatus ? (
+                  <div className="pointer-events-auto max-w-md rounded-xl border border-zinc-800/90 bg-zinc-950/90 p-6 text-center shadow-2xl backdrop-blur-md">
+                    <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-xl border border-amber-500/30 bg-amber-500/15 text-amber-400">
+                      <Ghost className="h-6 w-6" />
+                    </div>
+                    <h1 className="text-base font-bold text-zinc-100">
+                      Zero-Drift Local 3D Jump Comparison
+                    </h1>
+                    <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
+                      Browse Tempus2 leaderboards, compare yourself against WR in <b>Dual POV</b>,
+                      ride with an in-world <b>Fresnel Ghost</b>, or fly around in{' '}
+                      <b>Shared Race</b> with up to {MAX_RUN_SLOTS} runs at once.
+                    </p>
+                    <div className="mt-4 flex justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setLoaderOpen(true)}
+                        className="rounded-md bg-amber-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-amber-400"
+                      >
+                        Open Tempus Browser
+                      </button>
+                      <button
+                        type="button"
+                        onClick={toggleSettingsDrawer}
+                        className="rounded-md border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-800"
+                      >
+                        Settings
+                      </button>
+                    </div>
+                    <div className="mt-4 text-[11px] text-zinc-500">
+                      Shortcuts: <kbd className="rounded bg-zinc-800 px-1">Space</kbd> Play ·{' '}
+                      <kbd className="rounded bg-zinc-800 px-1">,</kbd>/
+                      <kbd className="rounded bg-zinc-800 px-1">.</kbd> ±1 Tick ·{' '}
+                      <kbd className="rounded bg-zinc-800 px-1">S</kbd> Sync Here ·{' '}
+                      <kbd className="rounded bg-zinc-800 px-1">M</kbd> Mute ·{' '}
+                      <kbd className="rounded bg-zinc-800 px-1">R</kbd> Reset
+                    </div>
+                  </div>
+                ) : (
+                  <div />
+                )}
+
+                <div className="flex flex-col items-center">
+                  {busyStatus && (
+                    <div
+                      data-hud-panel="toast-busy"
+                      className="w-96 max-w-[90vw] rounded-lg border border-amber-500/40 bg-zinc-950/95 p-3 shadow-xl backdrop-blur"
+                    >
+                      <div className="flex items-center gap-2 text-xs text-amber-200">
+                        <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                        <span className="truncate">{busyStatus.message}</span>
+                      </div>
+                      {typeof busyStatus.percent === 'number' && (
+                        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+                          <div
+                            className="h-full bg-amber-500 transition-all duration-150"
+                            style={{ width: `${Math.min(100, Math.max(2, busyStatus.percent))}%` }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </div>
-        )}
 
-        {/* Info Toast */}
-        {toastInfo && (
-          <div className="absolute top-3 left-1/2 z-30 flex max-w-lg -translate-x-1/2 items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-950/95 px-3.5 py-2 text-xs text-emerald-200 shadow-lg">
-            <span>{toastInfo}</span>
-          </div>
-        )}
+          {/* Right Side Drawer Slot: Audio Mixer OR Right-Docked Settings Drawer (strictly non-overlapping!) */}
+          {audioMixerOpen && (
+            <div className="flex h-full shrink-0 items-start p-2 pl-0">
+              <div
+                id="audio-mixer"
+                role="dialog"
+                aria-label="Audio mixer"
+                data-hud-panel="audio-mixer"
+                className="pointer-events-auto flex max-h-full w-[min(324px,90vw)] flex-col overflow-hidden rounded-xl border border-zinc-700 bg-zinc-950/96 shadow-2xl backdrop-blur-md"
+              >
+                <div className="flex shrink-0 items-center justify-between border-b border-zinc-800 px-3.5 py-2.5">
+                  <h2 className="text-xs font-semibold text-amber-300">Audio mixer</h2>
+                  <button
+                    type="button"
+                    aria-label="Close audio mixer"
+                    onClick={() => setAudioMixerOpen(false)}
+                    className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                <div className="min-h-0 flex-1 overflow-y-auto p-3">
+                  <AudioSettings
+                    settings={viewerSettings}
+                    onChange={updateViewerSettings}
+                    preview={previewAudio}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
 
-        {/* Error Banner */}
-        {toastError && (
-          <div className="absolute top-3 left-1/2 z-30 flex max-w-lg -translate-x-1/2 items-center gap-3 rounded-lg border border-rose-500/40 bg-rose-950/95 px-3.5 py-2 text-xs text-rose-200 shadow-lg">
-            <span>{toastError}</span>
-            <button
-              type="button"
-              onClick={() => setToastError(null)}
-              className="text-rose-300 hover:text-white"
-            >
-              ✕
-            </button>
-          </div>
-        )}
+          {settingsOpen && !settingsDockLeft && (
+            <div className="h-full shrink-0 p-2 pl-0">{settingsDrawerNode}</div>
+          )}
+        </div>
       </main>
 
       {/* Bottom Transport & Sync Control Deck */}
@@ -1528,7 +1783,7 @@ export const App: React.FC = () => {
         <div className="h-[74px] border-t border-zinc-800 bg-zinc-950" />
       )}
 
-      {/* Modals */}
+      {/* Modals (z-50; SettingsModal is docked inside <main> above so it never overlaps Top Bar, Transport Deck, or HUDs) */}
       <RunLoaderModal
         open={loaderOpen}
         onClose={() => setLoaderOpen(false)}
@@ -1541,16 +1796,6 @@ export const App: React.FC = () => {
         nextFreeGhostSlot={nextFreeGhostSlot}
         onLocalBspUploaded={handleLocalBspUploaded}
         busyMessage={busyStatus?.message ?? null}
-      />
-      <SettingsModal
-        onServerConfigSaved={() => rendererRef.current?.getSoundEngine().refreshSamples()}
-        previewAudio={previewAudio}
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        viewerSettings={viewerSettings}
-        onChangeViewerSettings={updateViewerSettings}
-        slotMetas={slotMetas}
-        refSlot={activeRefSlot}
       />
       <RecapModal
         open={recapOpen}

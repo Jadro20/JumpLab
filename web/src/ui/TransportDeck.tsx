@@ -108,9 +108,9 @@ export const TransportDeck: React.FC<TransportDeckProps> = ({
   };
 
   return (
-    <div className="border-t border-zinc-800 bg-zinc-950/95 px-4 py-2.5 text-xs text-zinc-200">
+    <div className="relative z-30 shrink-0 border-t border-zinc-800 bg-zinc-950/95 px-3 py-2 text-xs text-zinc-200">
       {/* Timeline Scrubber */}
-      <div className="relative mb-2 flex items-center gap-3">
+      <div className="relative mb-1.5 flex items-center gap-2.5">
         <span className="w-16 text-right font-mono text-[11px] text-amber-400 tabular-nums">
           {formatRunTime(snap.relativeTick / snap.tickRate)}
         </span>
@@ -239,9 +239,9 @@ export const TransportDeck: React.FC<TransportDeckProps> = ({
       </div>
 
       {/* Controls Row */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
         {/* Left: Playback + Stepping */}
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-0.5">
           <button
             type="button"
             title="Return to Run Start (R)"
@@ -341,19 +341,19 @@ export const TransportDeck: React.FC<TransportDeckProps> = ({
           </button>
 
           {/* Jump to exact time */}
-          <form onSubmit={handleJumpSubmit} className="ml-2 hidden sm:flex items-center">
+          <form onSubmit={handleJumpSubmit} className="ml-1.5 hidden sm:flex items-center">
             <input
               type="text"
               value={jumpInput}
               onChange={(e) => setJumpInput(e.target.value)}
               placeholder="Jump 1:12.5"
-              className="w-24 rounded border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-200 placeholder-zinc-500 focus:border-amber-500 focus:outline-none"
+              className="w-20 2xl:w-24 rounded border border-zinc-800 bg-zinc-900 px-1.5 py-1 text-[11px] text-zinc-200 placeholder-zinc-500 focus:border-amber-500 focus:outline-none"
             />
           </form>
         </div>
 
         {/* Center: Speed Presets */}
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-0.5">
           {SPEED_PRESETS.map((spd) => (
             <button
               key={spd}
@@ -374,7 +374,7 @@ export const TransportDeck: React.FC<TransportDeckProps> = ({
         </div>
 
         {/* Right: Checkpoint Sync, Sync Here, A-B Loop & Tick Offset */}
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           {/* Checkpoint Jump & Sync Dropdown */}
           {checkpointSplits.length > 0 && hasRuns && (
             <div className="flex items-center gap-1 rounded border border-zinc-800 bg-zinc-900/80 px-1.5 py-0.5">
@@ -388,7 +388,7 @@ export const TransportDeck: React.FC<TransportDeckProps> = ({
                     onSyncCheckpoint(idx);
                   }
                 }}
-                className="max-w-[128px] bg-transparent py-0.5 text-[11px] font-medium text-zinc-200 focus:outline-none cursor-pointer"
+                className="max-w-[104px] 2xl:max-w-[128px] bg-transparent py-0.5 text-[11px] font-medium text-zinc-200 focus:outline-none cursor-pointer"
               >
                 <option value="" disabled className="bg-zinc-900 text-zinc-400">
                   {currentCpLabel ? `${currentCpLabel}` : `Checkpoints (${checkpointSplits.length})`}
@@ -411,7 +411,7 @@ export const TransportDeck: React.FC<TransportDeckProps> = ({
               type="button"
               title="Snap all runners to the current runner's exact 3D position (S)"
               onClick={onSyncHere}
-              className="flex items-center gap-1 rounded border border-cyan-500/40 bg-cyan-500/15 px-2 py-1 text-[11px] font-semibold text-cyan-300 hover:bg-cyan-500/25 transition"
+              className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-cyan-500/40 bg-cyan-500/15 px-1.5 py-1 text-[11px] font-semibold text-cyan-300 hover:bg-cyan-500/25 transition"
             >
               <Crosshair className="h-3.5 w-3.5" />
               <span>Sync Here</span>
@@ -424,7 +424,7 @@ export const TransportDeck: React.FC<TransportDeckProps> = ({
               type="button"
               title="Reset all runner sync offsets back to Run Start (0t)"
               onClick={onResetSync}
-              className="flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-1 text-[10px] font-semibold text-amber-300 hover:bg-amber-500/25 transition"
+              className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-1 text-[10px] font-semibold text-amber-300 hover:bg-amber-500/25 transition"
             >
               <RefreshCw className="h-3 w-3" />
               Reset Sync

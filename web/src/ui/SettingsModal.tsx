@@ -30,6 +30,8 @@ interface SettingsModalProps {
   previewAudio: () => Promise<string>;
   open: boolean;
   onClose: () => void;
+  dockLeft?: boolean;
+  onToggleDock?: () => void;
   viewerSettings: ViewerSettings;
   onChangeViewerSettings: (partial: Partial<ViewerSettings>) => void;
   slotMetas?: (RunMetadata | null)[];
@@ -48,12 +50,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   previewAudio,
   onServerConfigSaved,
   onClose,
+  dockLeft: dockLeftProp,
+  onToggleDock,
   viewerSettings,
   onChangeViewerSettings,
   slotMetas = [],
   refSlot = 0,
 }) => {
-  const [dockLeft, setDockLeft] = useState(false);
+  const [internalDockLeft, setInternalDockLeft] = useState(false);
+  const dockLeft = dockLeftProp ?? internalDockLeft;
+  const toggleDock = onToggleDock ?? (() => setInternalDockLeft((p) => !p));
   const [steamPath, setSteamPath] = useState('');
   const [mirrorsText, setMirrorsText] = useState('');
   const [cacheStats, setCacheStats] = useState<CacheStats | null>(null);
@@ -70,6 +76,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       })
       .catch(() => {});
   }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -94,22 +109,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   return (
-    <div className={`fixed inset-0 z-50 flex items-center p-2 pointer-events-none ${dockLeft ? "justify-start" : "justify-end"}`}>
-      <div className="flex pointer-events-auto max-h-[88vh] w-[min(390px,85vw)] max-sm:max-h-[48vh] max-sm:self-end flex-col overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-3.5">
-          <h2 className="text-sm font-semibold text-zinc-100">Viewer & Server Settings</h2>
-          <button type="button" className="ml-auto mr-3 text-xs text-cyan-300"
-            onClick={()=>setDockLeft(!dockLeft)}>Dock {dockLeft ? 'right' : 'left'}</button>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+    <div
+      data-hud-panel="settings-drawer"
+      className="pointer-events-auto flex h-full w-[min(376px,85vw)] flex-col overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950/96 shadow-2xl backdrop-blur-md"
+    >
+      <div className="flex shrink-0 items-center justify-between border-b border-zinc-800 px-4 py-3">
+        <h2 className="text-sm font-semibold text-zinc-100">Viewer & Server Settings</h2>
+        <button
+          type="button"
+          className="ml-auto mr-3 text-xs text-cyan-300 hover:text-cyan-200"
+          onClick={toggleDock}
+        >
+          Dock {dockLeft ? 'right' : 'left'}
+        </button>
+        <button
+          type="button"
+          aria-label="Close settings"
+          onClick={onClose}
+          className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
 
-        <div className="flex-1 space-y-5 overflow-y-auto p-5 text-xs">
+      <div className="flex-1 space-y-5 overflow-y-auto p-4 text-xs">
           {/* 3D Camera & Display */}
           <div className="space-y-3">
             <div className="font-semibold uppercase tracking-wider text-zinc-400">
@@ -1755,7 +1778,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           )}
         </div>
-      </div>
     </div>
   );
 };

@@ -41,6 +41,8 @@ export interface MapBundleManifest {
   meshGroups: MeshGroupManifest[];
   vertexCount: number;
   indexCount: number;
+  skyboxVertexCount?: number;
+  skyboxIndexCount?: number;
   triggerVertexCount: number;
   bspSource: string;
   skyboxName?: string | null;
@@ -48,6 +50,45 @@ export interface MapBundleManifest {
   checkpoints?: MapCheckpoint[];
   staticPropCount?: number;
 }
+
+const SKYBOX_OCCLUDER_VERT = /* glsl */ `
+  varying vec3 vWorldPos;
+
+  void main() {
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorldPos = wp.xyz;
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+const SKYBOX_OCCLUDER_CUBE_FRAG = /* glsl */ `
+  uniform samplerCube uSkybox;
+  uniform vec3 uFallbackColor;
+  uniform float uUseSkybox;
+
+  varying vec3 vWorldPos;
+
+  void main() {
+    if (uUseSkybox > 0.5) {
+      vec3 toFrag = vWorldPos - cameraPosition;
+      vec3 dir = toFrag / max(length(toFrag), 1e-5);
+      // Match Three.js backgroundCube sampling orientation (flipEnvMap = -1.0)
+      gl_FragColor = vec4(textureCube(uSkybox, vec3(-dir.x, dir.y, dir.z)).rgb, 1.0);
+    } else {
+      gl_FragColor = vec4(uFallbackColor, 1.0);
+    }
+    #include <colorspace_fragment>
+  }
+`;
+
+const SKYBOX_OCCLUDER_SOLID_FRAG = /* glsl */ `
+  uniform vec3 uFallbackColor;
+
+  void main() {
+    gl_FragColor = vec4(uFallbackColor, 1.0);
+    #include <colorspace_fragment>
+  }
+`;
 
 const SOURCE_LIGHTMAP_VERT = /* glsl */ `
   attribute vec2 uv2;
@@ -381,6 +422,45 @@ export async function loadBspWorld(
   const uv2 = new Float32Array(geoBuf, offset, vertexCount * 2);
   offset += vertexCount * 2 * 4;
   const indices = new Uint32Array(geoBuf, offset, indexCount);
+  offset += indexCount * 4;
+
+  // Optional trailing SKYO skybox-occluder section (kept separate from solid/collider geometry)
+  let skyPosThree: Float32Array | null = null;
+  let skyIndicesCopy: Uint32Array | null = null;
+  if (offset + 12 <= geoBuf.byteLength) {
+    const skyMagic = String.fromCharCode(
+      view.getUint8(offset),
+      view.getUint8(offset + 1),
+      view.getUint8(offset + 2),
+      view.getUint8(offset + 3),
+    );
+    if (skyMagic === 'SKYO') {
+      const skyVertCount = view.getUint32(offset + 4, true);
+      const skyIdxCount = view.getUint32(offset + 8, true);
+      const skyDataStart = offset + 12;
+      const skyBytesNeeded = skyVertCount * 3 * 4 + skyIdxCount * 4;
+      if (
+        skyVertCount > 0 &&
+        skyIdxCount > 0 &&
+        skyDataStart + skyBytesNeeded <= geoBuf.byteLength
+      ) {
+        const srcSkyPos = new Float32Array(geoBuf, skyDataStart, skyVertCount * 3);
+        const rawSkyIdx = new Uint32Array(
+          geoBuf,
+          skyDataStart + skyVertCount * 3 * 4,
+          skyIdxCount,
+        );
+        skyPosThree = new Float32Array(skyVertCount * 3);
+        for (let i = 0; i < skyVertCount; i++) {
+          const i3 = i * 3;
+          skyPosThree[i3] = srcSkyPos[i3];
+          skyPosThree[i3 + 1] = srcSkyPos[i3 + 2];
+          skyPosThree[i3 + 2] = -srcSkyPos[i3 + 1];
+        }
+        skyIndicesCopy = new Uint32Array(rawSkyIdx);
+      }
+    }
+  }
 
   // Convert Source (x, y, z) -> Three.js Y-up (x, z, -y)
   const posThree = new Float32Array(vertexCount * 3);
@@ -559,6 +639,77 @@ export async function loadBspWorld(
   const triggerMeshes: THREE.LineSegments[] = [];
   const clipMeshes: THREE.LineSegments[] = [];
   const disposableObjects: { geometry: THREE.BufferGeometry; material: THREE.Material }[] = [];
+
+  // Render Source SKY/SKY2D brush faces with depthWrite=true so stacked map rooms behind open skies
+  // are occluded seamlessly, while keeping them completely outside BspCollider.
+  if (skyPosThree && skyIndicesCopy) {
+    const skyGeo = new THREE.BufferGeometry();
+    skyGeo.setAttribute('position', new THREE.BufferAttribute(skyPosThree, 3));
+    skyGeo.setIndex(new THREE.BufferAttribute(skyIndicesCopy, 1));
+    skyGeo.computeBoundingSphere();
+
+    const fallbackColor = new THREE.Color(0x111318);
+    const skyMat = skybox
+      ? new THREE.ShaderMaterial({
+          vertexShader: SKYBOX_OCCLUDER_VERT,
+          fragmentShader: SKYBOX_OCCLUDER_CUBE_FRAG,
+          uniforms: {
+            uSkybox: { value: skybox },
+            uFallbackColor: { value: fallbackColor },
+            uUseSkybox: { value: 1.0 },
+          },
+          depthTest: true,
+          depthWrite: true,
+          transparent: false,
+          side: THREE.FrontSide,
+          toneMapped: false,
+        })
+      : new THREE.ShaderMaterial({
+          vertexShader: SKYBOX_OCCLUDER_VERT,
+          fragmentShader: SKYBOX_OCCLUDER_SOLID_FRAG,
+          uniforms: {
+            uFallbackColor: { value: fallbackColor },
+          },
+          depthTest: true,
+          depthWrite: true,
+          transparent: false,
+          side: THREE.FrontSide,
+          toneMapped: false,
+        });
+
+    const skyMesh = new THREE.Mesh(skyGeo, skyMat);
+    skyMesh.name = 'bsp-skybox-occluder';
+    skyMesh.frustumCulled = false;
+    skyMesh.renderOrder = 0;
+
+    let lastUseCube = Boolean(skybox);
+    let lastBgHex = fallbackColor.getHex();
+    skyMesh.onBeforeRender = (_renderer, scene) => {
+      let changed = false;
+      if (skybox) {
+        const useCube = scene.background === skybox;
+        if (useCube !== lastUseCube) {
+          lastUseCube = useCube;
+          skyMat.uniforms.uUseSkybox.value = useCube ? 1.0 : 0.0;
+          changed = true;
+        }
+      }
+      if (scene.background instanceof THREE.Color) {
+        const hex = scene.background.getHex();
+        if (hex !== lastBgHex) {
+          lastBgHex = hex;
+          fallbackColor.copy(scene.background);
+          changed = true;
+        }
+      }
+      if (changed) {
+        skyMat.uniformsNeedUpdate = true;
+      }
+    };
+
+    root.add(skyMesh);
+    disposableObjects.push({ geometry: skyGeo, material: skyMat });
+  }
 
   if (trigBuf.byteLength >= 20) {
     const tv = new DataView(trigBuf);

@@ -12,8 +12,9 @@ use tracing::{debug, info};
 use vbsp::{BrushFlags, Bsp, Face, Handle, TextureFlags, TextureInfo, Vector};
 
 pub const MAP_GEO_MAGIC: &[u8; 4] = b"SYNM";
+pub const MAP_SKY_MAGIC: &[u8; 4] = b"SKYO";
 pub const MAP_TRIG_MAGIC: &[u8; 4] = b"SYNT";
-pub const MAP_BUNDLE_VERSION: u32 = 6;
+pub const MAP_BUNDLE_VERSION: u32 = 7;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,6 +60,10 @@ pub struct MapBundleManifest {
     pub mesh_groups: Vec<MeshGroupManifest>,
     pub vertex_count: u32,
     pub index_count: u32,
+    #[serde(default)]
+    pub skybox_vertex_count: u32,
+    #[serde(default)]
+    pub skybox_index_count: u32,
     pub trigger_vertex_count: u32,
     pub bsp_source: String,
     #[serde(default)]
@@ -149,6 +154,8 @@ pub fn compile_bsp_to_bundle(
     let mut material_trans: Vec<bool> = Vec::new();
     let mut material_warp: Vec<bool> = Vec::new();
     let mut buckets: Vec<MaterialBucket> = Vec::new();
+    let mut sky_positions: Vec<f32> = Vec::new();
+    let mut sky_indices: Vec<u32> = Vec::new();
 
     let mut bounds_min = [f32::INFINITY; 3];
     let mut bounds_max = [f32::NEG_INFINITY; 3];
@@ -176,6 +183,14 @@ pub fn compile_bsp_to_bundle(
                 continue;
             }
             let tex = face.texture();
+            if is_skybox_face(&tex) {
+                if (model_idx == 0 || !parsed_ents.doors.contains(&model_idx))
+                    && face.displacement().is_none()
+                {
+                    emit_skybox_planar_face(&face, model_origin, &mut sky_positions, &mut sky_indices);
+                }
+                continue;
+            }
             if !should_render_face(&tex) {
                 continue;
             }
@@ -484,19 +499,28 @@ pub fn compile_bsp_to_bundle(
 
     let vertex_count = (all_positions.len() / 3) as u32;
     let index_count = all_indices.len() as u32;
+    let skybox_vertex_count = (sky_positions.len() / 3) as u32;
+    let skybox_index_count = sky_indices.len() as u32;
 
     if !bounds_min[0].is_finite() {
         bounds_min = [-512.0, -512.0, -512.0];
         bounds_max = [512.0, 512.0, 512.0];
     }
 
-    // Write geometry.bin
+    // Write geometry.bin:
+    //   [SYNM][version][vertex_count][index_count] + solid world/prop buffers
+    //   [SKYO][skybox_vertex_count][skybox_index_count] + dedicated skybox-occluder buffers
+    // Skybox occluder triangles are kept strictly outside solid buffers & meshGroups so
+    // BspCollider / drone collision & LOS queries never see them.
     let mut geo_bin = Vec::with_capacity(
         16 + all_positions.len() * 4
             + all_normals.len() * 4
             + all_uv1.len() * 4
             + all_uv2.len() * 4
-            + all_indices.len() * 4,
+            + all_indices.len() * 4
+            + 12
+            + sky_positions.len() * 4
+            + sky_indices.len() * 4,
     );
     geo_bin.extend_from_slice(MAP_GEO_MAGIC);
     geo_bin.extend_from_slice(&MAP_BUNDLE_VERSION.to_le_bytes());
@@ -508,6 +532,15 @@ pub fn compile_bsp_to_bundle(
         }
     }
     for &i in &all_indices {
+        geo_bin.extend_from_slice(&i.to_le_bytes());
+    }
+    geo_bin.extend_from_slice(MAP_SKY_MAGIC);
+    geo_bin.extend_from_slice(&skybox_vertex_count.to_le_bytes());
+    geo_bin.extend_from_slice(&skybox_index_count.to_le_bytes());
+    for &v in &sky_positions {
+        geo_bin.extend_from_slice(&v.to_le_bytes());
+    }
+    for &i in &sky_indices {
         geo_bin.extend_from_slice(&i.to_le_bytes());
     }
     fs::write(out_dir.join("geometry.bin"), geo_bin).context("write geometry.bin")?;
@@ -543,6 +576,8 @@ pub fn compile_bsp_to_bundle(
         mesh_groups,
         vertex_count,
         index_count,
+        skybox_vertex_count,
+        skybox_index_count,
         trigger_vertex_count: tele_verts + other_verts + clip_verts,
         bsp_source: bsp_source.to_string(),
         skybox_name: parsed_ents.skyname,
@@ -558,10 +593,11 @@ pub fn compile_bsp_to_bundle(
     .context("write manifest.json")?;
 
     info!(
-        "Compiled {}: {} verts, {} tris, {} static props, {} checkpoints, skybox={}, {}/{} VTF textures resolved, lightmap {}x{}",
+        "Compiled {}: {} verts, {} tris, {} skybox tris, {} static props, {} checkpoints, skybox={}, {}/{} VTF textures resolved, lightmap {}x{}",
         map_name,
         vertex_count,
         index_count / 3,
+        skybox_index_count / 3,
         static_prop_count,
         manifest.checkpoints.len(),
         manifest.skybox_urls.is_some(),
@@ -636,8 +672,20 @@ pub fn read_drone_brush_faces(path: &Path) -> Result<Vec<DroneBrushFaces>> {
     Ok(brushes)
 }
 
-fn should_render_face(tex: &Handle<'_, TextureInfo>) -> bool {
-    if tex.flags.intersects(
+fn is_skybox_face_raw(flags: TextureFlags, name: &str) -> bool {
+    if flags.intersects(TextureFlags::SKY | TextureFlags::SKY2D) {
+        return true;
+    }
+    let lower = name.to_ascii_lowercase();
+    lower == "tools/toolsskybox" || lower == "tools/toolsskybox2d"
+}
+
+fn is_skybox_face(tex: &Handle<'_, TextureInfo>) -> bool {
+    is_skybox_face_raw(tex.flags, tex.name())
+}
+
+fn should_render_face_raw(flags: TextureFlags, name: &str) -> bool {
+    if flags.intersects(
         TextureFlags::SKY
             | TextureFlags::SKY2D
             | TextureFlags::NODRAW
@@ -647,14 +695,42 @@ fn should_render_face(tex: &Handle<'_, TextureInfo>) -> bool {
     ) {
         return false;
     }
-    let name = tex.name().to_ascii_lowercase();
-    if name.starts_with("tools/")
-        && name != "tools/toolsblack"
-        && name != "tools/toolswhite"
+    let lower = name.to_ascii_lowercase();
+    if lower.starts_with("tools/")
+        && lower != "tools/toolsblack"
+        && lower != "tools/toolswhite"
     {
         return false;
     }
     true
+}
+
+fn should_render_face(tex: &Handle<'_, TextureInfo>) -> bool {
+    should_render_face_raw(tex.flags, tex.name())
+}
+
+fn emit_skybox_planar_face(
+    face: &Handle<'_, Face>,
+    origin: [f32; 3],
+    positions: &mut Vec<f32>,
+    indices: &mut Vec<u32>,
+) {
+    let verts: Vec<Vector> = face.vertices().map(|v| v.position).collect();
+    if verts.len() < 3 {
+        return;
+    }
+    let base = (positions.len() / 3) as u32;
+    for v in &verts {
+        positions.push(v.x + origin[0]);
+        positions.push(v.y + origin[1]);
+        positions.push(v.z + origin[2]);
+    }
+    // Same CCW front-facing winding as `emit_planar_face`: `[v0, verts[i + 1], verts[i]]`
+    for i in 1..verts.len() - 1 {
+        indices.push(base);
+        indices.push(base + (i + 1) as u32);
+        indices.push(base + i as u32);
+    }
 }
 
 fn compute_lightmap_uv(
@@ -1438,16 +1514,61 @@ mod tests {
     use super::*;
 
     #[test]
+    fn skybox_faces_are_isolated_from_solid_world_faces() {
+        let cases = [
+            (TextureFlags::SKY, "tools/toolsskybox", true, false),
+            (TextureFlags::SKY2D, "tools/toolsskybox2d", true, false),
+            (TextureFlags::SKY | TextureFlags::NOLIGHT, "skybox/custom", true, false),
+            (TextureFlags::empty(), "TOOLS/TOOLSSKYBOX", true, false),
+            (TextureFlags::empty(), "tools/toolsskybox2d", true, false),
+            (TextureFlags::NODRAW, "tools/toolsnodraw", false, false),
+            (TextureFlags::empty(), "tools/toolsblack", false, true),
+            (TextureFlags::empty(), "concrete/concretefloor001a", false, true),
+        ];
+        for (flags, name, expect_sky, expect_solid) in cases {
+            assert_eq!(
+                is_skybox_face_raw(flags, name),
+                expect_sky,
+                "is_skybox_face_raw mismatch for {name}"
+            );
+            assert_eq!(
+                should_render_face_raw(flags, name),
+                expect_solid,
+                "should_render_face_raw mismatch for {name}"
+            );
+            assert!(
+                !(is_skybox_face_raw(flags, name) && should_render_face_raw(flags, name)),
+                "face {name} must never enter both skybox occluder and solid/collider geometry"
+            );
+        }
+    }
+
+    #[test]
     fn parses_jump_odyssey_with_sentinel_edges() {
         let p = Path::new(r"G:\SteamLibrary\steamapps\common\Team Fortress 2\tf\download\maps\jump_odyssey.bsp");
-        if p.is_file() {
-            let bytes = fs::read(p).unwrap();
+        if let Ok(bytes) = fs::read(p) {
             let bsp = read_bsp_tolerant(&bytes).expect("jump_odyssey.bsp should parse cleanly");
             assert!(bsp.faces.len() > 1000);
             assert!(bsp.models.len() >= 1);
+            let mut sky_face_count = 0usize;
+            if let Some(world) = bsp.models.first() {
+                let start = world.first_face as usize;
+                let end = (start + world.face_count as usize).min(bsp.faces.len());
+                for idx in start..end {
+                    if let Some(face) = bsp.face(idx) {
+                        if face.texture_info >= 0 && (face.texture_info as usize) < bsp.textures_info.len() {
+                            if is_skybox_face(&face.texture()) {
+                                sky_face_count += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            assert!(sky_face_count > 0, "jump_odyssey should have world skybox faces");
             println!(
-                "Parsed jump_odyssey.bsp OK: {} faces, {} vertices, {} static props",
+                "Parsed jump_odyssey.bsp OK: {} faces ({} skybox faces), {} vertices, {} static props",
                 bsp.faces.len(),
+                sky_face_count,
                 bsp.vertices.len(),
                 bsp.static_props().count()
             );

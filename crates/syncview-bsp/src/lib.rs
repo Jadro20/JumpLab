@@ -7,7 +7,7 @@ pub mod vtf_decode;
 
 pub use compiler::{
     compile_bsp_to_bundle, read_drone_brush_faces, DroneBrushFaces, MapBundleManifest, MapCheckpoint, MapMaterialManifest,
-    MeshGroupManifest, MAP_BUNDLE_VERSION, MAP_GEO_MAGIC, MAP_TRIG_MAGIC,
+    MeshGroupManifest, MAP_BUNDLE_VERSION, MAP_GEO_MAGIC, MAP_SKY_MAGIC, MAP_TRIG_MAGIC,
 };
 pub use mdl::{
     compile_standalone_mdl_to_bundle, StandaloneAnimClip, StandaloneBoneInfo, StandaloneMeshGroup,
