@@ -1,0 +1,9 @@
+/target
+/web/node_modules
+/web/dist
+*.dem
+*.bsp
+*.syncrun
+.DS_Store
+Thumbs.db
+*.tsbuildinfo

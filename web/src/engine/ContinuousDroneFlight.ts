@@ -1,0 +1,177 @@
+import { BspCollider, createClosestPointHit, POINT_OPEN, TRI_COLLIDE } from './BspCollider';
+import type { DroneRouteGuide } from './DroneRouteGuide';
+import { distanceCost, DroneV3Tuning, V3_PLAYER_CLEARANCE, wallCost } from './DroneV3';
+
+type Point = [number, number, number];
+interface State {
+  pos: Point;
+  velocity: Point;
+  cost: number;
+  parent: number;
+}
+const distance = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+const mix = (a: Point, b: Point, t: number): Point =>
+  [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+
+/** Find a connected route through one replay segment, including a continuous hold when sight is lost. */
+export function planContinuousFlight(collider: BspCollider, start: number, x: Float32Array, y: Float32Array,
+  z: Float32Array, tx: Float32Array, ty: Float32Array, tz: Float32Array, time: Float32Array, base: DroneV3Tuning, guide?: DroneRouteGuide) {
+  const count = x.length;
+  const runners: Point[] = new Array(count);
+  const travel = new Float64Array(count);
+  for (let i = 0;i < count;i++) {
+    runners[i] = [tx[start + i], ty[start + i], tz[start + i]];
+    if (i) travel[i] = travel[i - 1] + distance(runners[i - 1], runners[i]);
+  }
+  function trailPoint(at: number, path = runners): Point {
+    let lo = 0, hi = count - 1;
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >> 1;
+      if (travel[mid] < at) lo = mid; else hi = mid;
+    }
+    const t = Math.min(1, Math.max(0, (at - travel[lo]) / (travel[hi] - travel[lo] || 1)));
+    return mix(path[lo], path[hi], t);
+  }
+  const hit = createClosestPointHit();
+  const clearance = (p: Point, radius: number) =>
+    collider.closestPoint(...p, radius, TRI_COLLIDE, hit) ? hit.dist : radius;
+  // The distance to the nearest triangle changes by at most the distance moved.
+  // Subdivide only near surfaces, where the midpoint alone cannot certify the swept sphere.
+  function flyable(a: Point, b: Point, length: number): boolean {
+    if (!length) return true;
+    const mid = mix(a, b, 0.5), bound = 24 + length / 2;
+    const gap = clearance(mid, bound);
+    if (gap >= bound) return true;
+    return gap >= 24 && length > 1 && flyable(a, mid, length / 2) && flyable(mid, b, length / 2);
+  }
+  // Keep velocities and cumulative costs for the current frontier only. Older rows
+  // need just three coordinates and a predecessor for replay-length backtracking.
+  const history: Float32Array[] = [];
+  let parents: State[] | undefined;
+  for (let i = 0;i < count;i++) {
+    const r = runners[i], prevR = runners[Math.max(0, i - 1)], desired: Point = [x[i], y[i], z[i]];
+    const dt = i ? Math.max(0.001, time[start + i] - time[start + i - 1]) : 0.05;
+    const tuning = guide?.tuning[i] ?? base;
+    const runnerStep = distance(prevR, r);
+    const routeSpeed = guide?.speed[i] ?? runnerStep / dt;
+    const limit = Math.min(4000 * dt, 650 * dt + 1.55 * runnerStep);
+    const candidates: Point[] = [];
+    function offer(p: Point) {
+      if (candidates.some(q => distance(q, p) < 3)) return;
+      if (clearance(p, 24.03) >= 24.03) candidates.push(p);
+    }
+    function buffered(p: Point) {
+      const gap = clearance(p, tuning.wallBuffer);
+      if (gap < tuning.wallBuffer && gap > 0.01) {
+        // Move away from the closest surface on the same side. Back off in a narrow tube.
+        const normal: Point = [(p[0] - hit.x) / gap, (p[1] - hit.y) / gap, (p[2] - hit.z) / gap];
+        for (const fraction of [1, 0.5, 0.25]) {
+          const push = (tuning.wallBuffer - gap) * fraction;
+          const q: Point = [p[0] + normal[0] * push, p[1] + normal[1] * push, p[2] + normal[2] * push];
+          if (clearance(q, tuning.wallBuffer) > gap && collider.hasLineOfSight(...p, ...q, TRI_COLLIDE)) { offer(q); break; }
+        }
+      }
+      offer(p);
+    }
+    buffered(desired);
+    // Sample the actual corridor the runner traversed. In particular a point behind a bend
+    // is often reachable while a point the same distance along the current heading is solid.
+    for (const offset of [-8, -4, -2, 2, 4, 8]) {
+      const j = Math.max(0, Math.min(count - 1, i + offset));
+      const q: Point = [x[j], y[j], z[j]];
+      offer(q);
+      buffered(mix(q, desired, 0.5));
+    }
+    const confined = !!guide && tuning.wallBuffer < base.wallBuffer;
+    const offsets = confined ? [88, 96, 104, 120, 144] : [64, 104];
+    offsets.push(tuning.near, (tuning.near + tuning.far) / 2);
+    for (const sign of [-1, 1]) {
+      for (const d of offsets) {
+        const p = trailPoint(travel[i] + sign * d);
+        const center: Point = [...p];
+        collider.spherePushOut(center, 26, 4);
+        offer(center);
+        buffered(p);
+        buffered([p[0], p[1] + 48, p[2]]);
+        if (guide && confined) buffered(trailPoint(travel[i] + sign * d, guide.center));
+      }
+    }
+    if (!i || clearance(desired, tuning.wallBuffer) < tuning.wallBuffer || !collider.hasLineOfSight(...desired, ...r)) {
+      const az = Math.atan2(desired[2] - r[2], desired[0] - r[0]);
+      for (let side = 0;side < 8;side++) {
+        const angle = az + side * Math.PI / 4;
+        for (const d of [104, tuning.near]) buffered([r[0] + d * Math.cos(angle), r[1] + 24, r[2] + d * Math.sin(angle)]);
+      }
+      buffered([r[0], r[1] + tuning.near, r[2]]);
+    }
+    if (parents) {
+      for (const prev of parents.slice(0, 6)) {
+        offer(prev.pos);
+        // Intermediate steps let the drone regain the shot after a temporary occlusion.
+        const len = distance(prev.pos, desired);
+        if (len > limit) offer(mix(prev.pos, desired, limit / len));
+      }
+    }
+    if (!candidates.length) {
+      // Initial sample in a cramped or invalid recording. Search outwards for a clear opening.
+      for (const radius of [40, 80, 160, 320, 640]) {
+        for (let k = 0;k < 32;k++) {
+          const h = (k + 0.5) / 16 - 1, a = 2.399963 * k, radial = radius * Math.sqrt(1 - h * h);
+          const p: Point = [r[0] + radial * Math.cos(a), r[1] + radius * h, r[2] + radial * Math.sin(a)];
+          if (collider.classifyPoint(...p) === POINT_OPEN) offer(p);
+        }
+        if (candidates.length) break;
+      }
+    }
+    const options: State[] = [];
+    for (const p of candidates) {
+      const visible = collider.hasLineOfSight(...p, ...r);
+      if (!parents && !visible && collider.classifyPoint(...p) !== POINT_OPEN) continue;
+      const gap = clearance(p, tuning.wallBuffer);
+      const cost = distance(p, desired) ** 2 * 0.003 + distanceCost(distance(p, r), tuning)
+        + wallCost(gap, tuning) + (visible ? 0 : 24000);
+      let best = Infinity, parent = -1, velocity: Point = [0, 0, 0];
+      if (parents) for (let k = 0;k < parents.length;k++) {
+        const prev = parents[k], length = distance(prev.pos, p);
+        if (length > limit + 0.01) continue;
+        const v: Point = [(p[0] - prev.pos[0]) / dt, (p[1] - prev.pos[1]) / dt, (p[2] - prev.pos[2]) / dt];
+        const ax = prev.pos[0] - prevR[0], ay = prev.pos[1] - prevR[1], az = prev.pos[2] - prevR[2];
+        const vx = p[0] - r[0] - ax, vy = p[1] - r[1] - ay, vz = p[2] - r[2] - az;
+        const t = Math.max(0, Math.min(1, -(ax * vx + ay * vy + az * vz) / (vx * vx + vy * vy + vz * vz || 1)));
+        const approach = Math.hypot(ax + t * vx, ay + t * vy, az + t * vz);
+        const edge = 0.00016 * tuning.paceWeight * (length / dt - routeSpeed) ** 2 + 0.00009 * (length / dt) ** 2 + 0.0012 * distance(v, prev.velocity) ** 2
+          + (approach < V3_PLAYER_CLEARANCE ? 1e7 : 0)
+          + (confined ? 6 : 500) * Math.max(0, V3_PLAYER_CLEARANCE + 24 - approach) ** 2;
+        const estimate = prev.cost + dt * (cost + edge);
+        if (estimate >= best || !flyable(prev.pos, p, length)) continue;
+        const mid = mix(prev.pos,p,0.5);
+        const midGap = clearance(mid, tuning.wallBuffer);
+        const hidden = visible && !collider.hasLineOfSight(...mid,...mix(prevR,r,0.5));
+        const total = estimate + dt * (wallCost(midGap,tuning) + (hidden ? 12000 : 0));
+        if (total < best) { best = total; parent = k; velocity = v; }
+      }
+      if (!parents || parent >= 0) options.push({ pos: p, cost: parents ? best : dt * cost, parent, velocity });
+    }
+    // Retain several distinct routes, including shoulders on opposite sides of a bend.
+    const row = options.sort((a, b) => a.cost - b.cost);
+    if (!row.length) {
+      if (parents) row.push({ ...parents[0], parent: 0, velocity: [0, 0, 0] });
+      else row.push({ pos: candidates[0] ?? desired, cost: 0, parent: -1, velocity: [0, 0, 0] });
+    }
+    const stored = new Float32Array(row.length * 4);
+    for (let k = 0;k < row.length;k++) {
+      stored.set(row[k].pos, 4 * k);
+      stored[4 * k + 3] = row[k].parent;
+    }
+    history.push(stored);
+    parents = row;
+  }
+  let choice = 0;
+  for (let i = count - 1;i >= 0;i--) {
+    const row = history[i], k = 4 * choice;
+    x[i] = row[k];
+    y[i] = row[k + 1];
+    z[i] = row[k + 2];
+    choice = row[k + 3];
+  }
+}

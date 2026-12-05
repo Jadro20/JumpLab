@@ -1,0 +1,12 @@
+[package]
+name = "syncview-demo"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bitbuffer.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tf-demo-parser.workspace = true
+tracing.workspace = true

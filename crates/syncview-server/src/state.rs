@@ -1,0 +1,26 @@
+use crate::items_game::ItemsGameDb;
+use std::sync::Arc;
+use syncview_bsp::VpkCollection;
+use syncview_tempus::{AppConfig, TempusClient};
+use tokio::sync::RwLock;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub config: Arc<RwLock<AppConfig>>,
+    pub tempus: TempusClient,
+    pub sound_vpks: Arc<RwLock<Option<Arc<VpkCollection>>>>,
+    pub items_game: Arc<RwLock<Option<Arc<ItemsGameDb>>>>,
+}
+
+impl AppState {
+    pub fn new() -> Self {
+        let cfg = AppConfig::load_or_default();
+        let _ = cfg.ensure_dirs();
+        Self {
+            config: Arc::new(RwLock::new(cfg)),
+            tempus: TempusClient::new(),
+            sound_vpks: Arc::new(RwLock::new(None)),
+            items_game: Arc::new(RwLock::new(None)),
+        }
+    }
+}
