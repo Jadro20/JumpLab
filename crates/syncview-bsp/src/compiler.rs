@@ -1545,8 +1545,10 @@ mod tests {
 
     #[test]
     fn parses_jump_odyssey_with_sentinel_edges() {
-        let p = Path::new(r"G:\SteamLibrary\steamapps\common\Team Fortress 2\tf\download\maps\jump_odyssey.bsp");
-        if let Ok(bytes) = fs::read(p) {
+        let Some(path) = std::env::var_os("SYNCVIEW_TEST_ODYSSEY_BSP") else {
+            return;
+        };
+        if let Ok(bytes) = fs::read(Path::new(&path)) {
             let bsp = read_bsp_tolerant(&bytes).expect("jump_odyssey.bsp should parse cleanly");
             assert!(bsp.faces.len() > 1000);
             assert!(bsp.models.len() >= 1);

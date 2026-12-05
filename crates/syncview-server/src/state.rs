@@ -6,6 +6,7 @@ use tokio::sync::RwLock;
 
 #[derive(Clone)]
 pub struct AppState {
+    pub port: u16,
     pub config: Arc<RwLock<AppConfig>>,
     pub tempus: TempusClient,
     pub sound_vpks: Arc<RwLock<Option<Arc<VpkCollection>>>>,
@@ -13,10 +14,11 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new() -> Self {
+    pub fn new(port: u16) -> Self {
         let cfg = AppConfig::load_or_default();
         let _ = cfg.ensure_dirs();
         Self {
+            port,
             config: Arc::new(RwLock::new(cfg)),
             tempus: TempusClient::new(),
             sound_vpks: Arc::new(RwLock::new(None)),

@@ -1,14 +1,27 @@
-# TF2 Jump SyncView — Local 3D Viewer
+# TF2 Jump SyncView — Local 3D Viewer (`v0.9.0`)
 
 A fast, self-contained local 3D Team Fortress 2 jump demo viewer built with **Rust** (`axum`, `tf-demo-parser`, `vbsp`, `vtf`, `rust-embed`) and **TypeScript + Three.js (WebGL2) + React + Tailwind CSS**.
 
-## Key Features (Phase 1)
+## Key Features (`v0.9.0`)
 
 - **1 WebGL Context, 1 Map in GPU Memory:** Side-by-side and stacked Dual-POV render both cameras from a single shared 3D world using scissor viewports.
 - **Pre-Sliced `.syncrun` Tracks:** Parses huge Tempus STV demos once on the local Rust backend (early-exiting right after `end_tick + 200`) and caches compact typed-array `.syncrun` files for `<1 ms` scrubbing.
 - **Zero-Drift Master Tick Clock:** Single `66.67 Hz` clock drives both POVs in lockstep with ±1 tick stepping, reverse playback, speed presets (`0.05×`–`4×`), A–B jump looping, and manual Run B tick offset (`±1` / `±10` ticks).
-- **Source Lightmapped Maps:** Compiles `.bsp` world brushes + displacements + `LUMP_LIGHTING` / `LUMP_LIGHTING_HDR` lightmap atlas, resolves textures from embedded BSP pakfiles and local Steam TF2 VPKs, and falls back automatically to FastDL `.bsp.bz2` mirrors or drag-and-drop `.bsp` files.
+- **Multi-Runner Shared Race & Auto Drone v1/v2/v3:** Compare up to 40 runners simultaneously in Shared Race with predictive spline camera planning (`v1`/`v2`/`v3`), **Rocket POV** sync cues, and custom run sections.
+- **Source Lightmapped Maps & Skybox Occlusion:** Compiles `.bsp` world brushes + displacements + `LUMP_LIGHTING` / `LUMP_LIGHTING_HDR` lightmap atlases, resolves textures from embedded BSP pakfiles and local Steam TF2 VPKs, falls back automatically to FastDL `.bsp.bz2` mirrors or drag-and-drop `.bsp` files, and renders `SKY`/`SKY2D` brushes with a world-direction cubemap depth shader so stacked rooms on layered maps like `jump_odyssey` stay cleanly hidden behind open skies.
+- **Docked Safe-Area UI & Keyboard Shortcuts (`?`):** Non-overlapping side drawers for Settings and Audio Mixer, collapsible 40-slot Runner Roster, and built-in `?` hotkey cheatsheet.
+- **Video & Studio Frame Export:** Live WebM recording and offline frame-by-frame capture (`1080p` / `1440p` / `4K`, `VP9` / `AV1`, optional `48 kHz` Opus TF2 audio) with optional corner badge and one-click YouTube attribution snippet.
 - **Single-Binary Portable Release:** Building in release mode embeds the compiled web UI via `rust-embed` and automatically opens `http://localhost:47200`.
+
+## First-Time Setup & Troubleshooting
+
+- **Automatic Steam TF2 Detection:** On startup, the server inspects Steam's `libraryfolders.vdf` across standard install roots to locate your `Team Fortress 2/tf` folder for VPK textures, detailed weapon/player models, and authentic TF2 launch/explosion WAVs. If TF2 is installed in a custom directory, open **Settings → Steam TF2 & FastDL Mirrors**, enter your `tf/` path, and click **Save Server Config**.
+- **Running Without a Local TF2 Install:** The viewer still works standalone without Steam or TF2 installed:
+  - Maps download automatically from configured **FastDL `.bsp.bz2` mirrors** (or via drag-and-drop `.bsp` files).
+  - Projectile audio automatically falls back to **synthesized sound effects**.
+  - Runners and first-person views fall back to **lightweight geometric weapon models**.
+- **Windows SmartScreen on Portable `.exe` Builds:** Because portable release executables are unsigned, Windows Defender SmartScreen may show a warning on first launch. Click **More info → Run anyway** to run the local viewer.
+- **Ports & Launch Flags:** The server binds to `127.0.0.1:47200` by default (automatically trying `47201`–`47220` if `47200` is occupied by another process) and opens your browser automatically. Pass `--port <PORT>` to bind a specific port or `--no-open` to skip opening a browser tab, and press `Ctrl+C` in the terminal to stop the server cleanly.
 
 ## Quick Start (Development)
 
@@ -28,6 +41,14 @@ Or on Windows PowerShell:
 ```
 
 ## Single-Binary Release Build
+
+To build, test, and package a portable `v0.9.0` Windows zip (`dist/tf2-jump-syncview-v0.9.0-win64.zip` with `syncview-server.exe`, `README.md`, and `LICENSE`) using PowerShell:
+
+```powershell
+.\scripts\release.ps1
+```
+
+Or build manually on any platform:
 
 ```bash
 npm --prefix web run build
@@ -179,10 +200,34 @@ The replay audit samples the final automatic pose at 120 Hz and projects the run
 
 ## Keyboard Shortcuts
 
+Press `?` anywhere in the viewer (or click the `?` button in the top bar) to open the full interactive cheatsheet.
+
 | Key | Action |
 | --- | --- |
-| `Space` | Play / Pause |
+| `?` | Open Keyboard Shortcuts cheatsheet |
+| `Space` | Play / Pause (flies up while in pointer-locked Free-Cam) |
 | `,` / `.` | Step −1 / +1 tick |
 | `←` / `→` | Seek −0.5s / +0.5s (hold `Shift` for ±2s) |
 | `R` | Return to Run Start (`t = 0`) |
 | `I` / `O` | Set A–B Loop In / Out points |
+| `C` | Cycle camera / view mode (`POV + Ghost` → `Drone` → `Chase` → `Free-Cam`) |
+| `1`–`9` | Switch followed runner slot (or enter runner POV) |
+| `S` | Sync runners to reference tick (outside Free-Cam) |
+| `K` | Add camera keyframe (in Shared Race Free-Cam) |
+| `M` | Mute / Unmute replay audio |
+| `X` | Toggle X-Ray chams, trails, and tracers |
+| `N` | Toggle floating runner nametags |
+| `H` | Toggle HUD visibility |
+| `B` | Toggle Bookmarks modal |
+
+## License & Crediting TF2 Jump SyncView
+
+TF2 Jump SyncView is released under the **[MIT License](LICENSE)** — free for personal and commercial use.
+
+If you feature TF2 Jump SyncView (especially **Auto Drone** or **Dual POV** exports) in YouTube videos, streams, or montage edits, crediting the app in your description or end credits is warmly appreciated! You can copy a credit line directly via the **Copy YouTube credit** button in the **Export** modal, or paste:
+
+```text
+Rendered with TF2 Jump SyncView
+```
+
+> **Disclaimer:** TF2 Jump SyncView is a fan-made community tool and is not affiliated with or endorsed by Valve Corporation. *Team Fortress 2* and all related game assets, maps, models, textures, and sounds are the property of Valve Corporation.

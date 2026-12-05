@@ -289,7 +289,9 @@ fn is_vpk_numbered_chunk(name: &str) -> bool {
 }
 
 pub fn sanitize_map_name(name: &str) -> String {
-    let mut s = name.trim();
+    let trimmed = name.trim();
+    let base = trimmed.rsplit(['/', '\\']).next().unwrap_or("");
+    let mut s = base;
     // Strip .bsp.bz2, .bz2, and .bsp suffixes case-insensitively
     let lower = s.to_ascii_lowercase();
     if lower.ends_with(".bsp.bz2") {
@@ -299,9 +301,15 @@ pub fn sanitize_map_name(name: &str) -> String {
     } else if lower.ends_with(".bsp") {
         s = &s[..s.len() - 4];
     }
-    s.chars()
+    let filtered: String = s
+        .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-' || *c == '.')
-        .collect()
+        .collect();
+    let trimmed_dots = filtered.trim_matches('.');
+    if trimmed_dots.is_empty() || trimmed_dots.contains("..") {
+        return String::new();
+    }
+    trimmed_dots.to_string()
 }
 
 #[cfg(test)]
@@ -335,5 +343,7 @@ mod tests {
         assert_eq!(sanitize_map_name("jump_purecio_b2.BSP"), "jump_purecio_b2");
         assert_eq!(sanitize_map_name("jump_purecio_b2.bz2"), "jump_purecio_b2");
         assert_eq!(sanitize_map_name("  jump_beef  "), "jump_beef");
+        assert_eq!(sanitize_map_name(".."), "");
+        assert_eq!(sanitize_map_name("../evil.bsp"), "evil");
     }
 }

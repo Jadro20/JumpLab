@@ -29,6 +29,7 @@ mod prod {
 #[cfg(not(any(not(debug_assertions), feature = "embed-web")))]
 mod dev {
     use super::*;
+    use rust_embed as _;
     use std::path::PathBuf;
 
     pub fn serve_static(uri: Uri) -> Response {

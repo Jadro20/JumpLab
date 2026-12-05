@@ -1,9 +1,14 @@
 /target
+/dist
 /web/node_modules
 /web/dist
 *.dem
 *.bsp
+*.bsp.bz2
 *.syncrun
+*.log
+.env
+.env.*
 .DS_Store
 Thumbs.db
 *.tsbuildinfo

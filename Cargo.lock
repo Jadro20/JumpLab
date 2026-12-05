@@ -2003,7 +2003,7 @@ dependencies = [
 
 [[package]]
 name = "syncview-bsp"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "bzip2",
@@ -2017,7 +2017,7 @@ dependencies = [
 
 [[package]]
 name = "syncview-demo"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "bitbuffer",
@@ -2029,7 +2029,7 @@ dependencies = [
 
 [[package]]
 name = "syncview-server"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -2055,7 +2055,7 @@ dependencies = [
 
 [[package]]
 name = "syncview-tempus"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "bytes",

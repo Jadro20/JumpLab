@@ -514,10 +514,12 @@ export class DualPovRenderer {
   private fpsAccumTime = 0;
   private currentFps = 0;
   private disposed = false;
+  private contextLost = false;
 
   private latestBadges: ProjectedGhostBadge[] = [];
   private hudListener: ((snap: HudFrameSnapshot) => void) | null = null;
   private badgeFrameListener: ((badges: ProjectedGhostBadge[]) => void) | null = null;
+  private contextLostListener: ((lost: boolean) => void) | null = null;
 
   // Zero-alloc reusable FX config structs
   private smokeCfgBuf: RocketSmokeConfig = {
@@ -773,6 +775,8 @@ export class DualPovRenderer {
     this.canvas.addEventListener('mousedown', this.onCanvasMouseDown);
     this.canvas.addEventListener('wheel', this.onCanvasWheel, { passive: false });
     this.canvas.addEventListener('click', this.onCanvasClick);
+    this.canvas.addEventListener('webglcontextlost', this.onWebGLContextLost);
+    this.canvas.addEventListener('webglcontextrestored', this.onWebGLContextRestored);
   }
 
   private detachInputListeners(): void {
@@ -785,7 +789,28 @@ export class DualPovRenderer {
     this.canvas.removeEventListener('mousedown', this.onCanvasMouseDown);
     this.canvas.removeEventListener('wheel', this.onCanvasWheel);
     this.canvas.removeEventListener('click', this.onCanvasClick);
+    this.canvas.removeEventListener('webglcontextlost', this.onWebGLContextLost);
+    this.canvas.removeEventListener('webglcontextrestored', this.onWebGLContextRestored);
   }
+
+  private onWebGLContextLost = (e: Event) => {
+    e.preventDefault();
+    this.contextLost = true;
+    this.keysDown.clear();
+    this.draggingChase = false;
+    if (this.pointerLocked) {
+      document.exitPointerLock?.();
+    }
+    this.contextLostListener?.(true);
+  };
+
+  private onWebGLContextRestored = () => {
+    this.contextLost = false;
+    this.lastFrameTime = performance.now();
+    this.resize();
+    this.emitHudNow();
+    this.contextLostListener?.(false);
+  };
 
   private onUserGesture = () => {
     this.sound.unlock();
@@ -1187,6 +1212,11 @@ export class DualPovRenderer {
   setBadgeFrameListener(cb: ((badges: ProjectedGhostBadge[]) => void) | null): void {
     this.badgeFrameListener = cb;
     if (cb) cb(this.settings.showNametags ? this.latestBadges : []);
+  }
+
+  setContextLostListener(cb: ((lost: boolean) => void) | null): void {
+    this.contextLostListener = cb;
+    if (cb) cb(this.contextLost);
   }
 
   private applyWorldVisualSettings(): void {
@@ -1774,7 +1804,7 @@ export class DualPovRenderer {
       if (this.disposed) return;
       this.rafId = requestAnimationFrame(step);
 
-      if (this.offlineExportActive) {
+      if (this.offlineExportActive || this.contextLost) {
         this.lastFrameTime = now;
         return;
       }

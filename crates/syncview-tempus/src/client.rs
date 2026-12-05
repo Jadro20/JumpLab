@@ -107,7 +107,7 @@ impl Default for TempusClient {
 impl TempusClient {
     pub fn new() -> Self {
         let http = Client::builder()
-            .user_agent("tf2-jump-syncview-local/0.1")
+            .user_agent(concat!("tf2-jump-syncview-local/", env!("CARGO_PKG_VERSION")))
             .build()
             .expect("build reqwest client");
         Self { http }
@@ -157,23 +157,58 @@ impl TempusClient {
         Ok(overview)
     }
 
-    pub async fn proxy_get(&self, sub_path: &str, query: Option<&str>) -> Result<serde_json::Value> {
-        let clean = sub_path.trim_start_matches('/');
-        let mut url = format!("{TEMPUS_API_BASE}/{clean}");
-        if let Some(q) = query {
-            if !q.is_empty() {
-                url.push('?');
-                url.push_str(q);
-            }
+    pub fn build_proxy_request(
+        &self,
+        sub_path: &str,
+        query: &[(String, String)],
+    ) -> Result<reqwest::Request> {
+        let clean = sub_path.trim_matches('/');
+        if clean.is_empty()
+            || clean.contains("..")
+            || clean.contains('\\')
+            || clean.contains('?')
+            || clean.contains('#')
+            || clean.bytes().any(|b| b.is_ascii_control())
+            || clean
+                .split('/')
+                .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+        {
+            return Err(anyhow!("Invalid Tempus API path '{sub_path}'"));
         }
+
+        let url = format!("{TEMPUS_API_BASE}/{clean}");
+        let mut req = self.http.get(&url);
+        if !query.is_empty() {
+            req = req.query(query);
+        }
+        let built = req.build().with_context(|| format!("build GET {url}"))?;
+        if built.url().scheme() != "https"
+            || built.url().host_str() != Some("tempus2.xyz")
+            || !built.url().path().starts_with("/api/v0/")
+        {
+            return Err(anyhow!("Tempus proxy URL escaped allowed base"));
+        }
+        Ok(built)
+    }
+
+    pub async fn proxy_get(
+        &self,
+        sub_path: &str,
+        query: &[(String, String)],
+    ) -> Result<serde_json::Value> {
+        let req = self.build_proxy_request(sub_path, query)?;
+        let url_str = req.url().to_string();
         let resp = self
             .http
-            .get(&url)
-            .send()
+            .execute(req)
             .await
-            .with_context(|| format!("GET {url}"))?;
+            .with_context(|| format!("GET {url_str}"))?;
         if !resp.status().is_success() {
-            return Err(anyhow!("Tempus API returned HTTP {} for {}", resp.status(), url));
+            return Err(anyhow!(
+                "Tempus API returned HTTP {} for {}",
+                resp.status(),
+                url_str
+            ));
         }
         Ok(resp.json::<serde_json::Value>().await?)
     }
@@ -455,5 +490,40 @@ pub fn tempus_class_name(class_id: u32) -> &'static str {
         3 => "soldier",
         4 => "demoman",
         _ => "unknown",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn proxy_encodes_query_parameters_safely() {
+        let client = TempusClient::new();
+        let req = client
+            .build_proxy_request(
+                "maps/name/jump_beef/zones/typeindex/map/1/records/list",
+                &[
+                    ("limit".to_string(), "50&injected=1".to_string()),
+                    ("q".to_string(), "hello world#frag".to_string()),
+                ],
+            )
+            .expect("valid proxy request");
+        assert_eq!(
+            req.url().as_str(),
+            "https://tempus2.xyz/api/v0/maps/name/jump_beef/zones/typeindex/map/1/records/list?limit=50%26injected%3D1&q=hello+world%23frag"
+        );
+    }
+
+    #[test]
+    fn proxy_rejects_traversal_and_url_injection_paths() {
+        let client = TempusClient::new();
+        assert!(client.build_proxy_request("", &[]).is_err());
+        assert!(client.build_proxy_request("../secret", &[]).is_err());
+        assert!(client.build_proxy_request("maps/../../secret", &[]).is_err());
+        assert!(client.build_proxy_request("maps/./list", &[]).is_err());
+        assert!(client.build_proxy_request("maps\\list", &[]).is_err());
+        assert!(client.build_proxy_request("maps/list?extra=1", &[]).is_err());
+        assert!(client.build_proxy_request("maps/list#frag", &[]).is_err());
     }
 }

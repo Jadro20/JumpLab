@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   BarChart3,
   Bookmark,
   Box,
@@ -9,8 +10,10 @@ import {
   FolderOpen,
   Ghost,
   Globe,
+  HelpCircle,
   Layers,
   Loader2,
+  RotateCcw,
   Route,
   Rows2,
   Settings,
@@ -71,6 +74,7 @@ import {
 import { DEFAULT_AUDIO } from './engine/ReplayAudio';
 import { AudioSettings } from './ui/AudioSettings';
 import { SettingsModal } from './ui/SettingsModal';
+import { ShortcutsModal } from './ui/ShortcutsModal';
 import { TransportDeck } from './ui/TransportDeck';
 
 const DEFAULT_VIEWER_SETTINGS: ViewerSettings = {
@@ -197,6 +201,8 @@ export const App: React.FC = () => {
   const [recapOpen, setRecapOpen] = useState(false);
   const [bookmarksOpen, setBookmarksOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [webglContextLost, setWebglContextLost] = useState(false);
   const [hideHud, setHideHud] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSec, setRecordingSec] = useState(0);
@@ -206,11 +212,11 @@ export const App: React.FC = () => {
 
   // Ensure full-backdrop modals always dismiss docked side drawers cleanly
   useEffect(() => {
-    if (loaderOpen || recapOpen || bookmarksOpen || exportOpen) {
+    if (loaderOpen || recapOpen || bookmarksOpen || exportOpen || shortcutsOpen) {
       setAudioMixerOpen(false);
       setSettingsOpen(false);
     }
-  }, [loaderOpen, recapOpen, bookmarksOpen, exportOpen]);
+  }, [loaderOpen, recapOpen, bookmarksOpen, exportOpen, shortcutsOpen]);
 
   // Dismiss Audio Mixer on Escape
   useEffect(() => {
@@ -247,12 +253,14 @@ export const App: React.FC = () => {
     rendererRef.current = engine;
     engine.updateSettings(initialSettingsRef.current);
     engine.setHudListener((snap) => setHud(snap));
+    engine.setContextLostListener((lost) => setWebglContextLost(lost));
 
     const onResize = () => engine.resize();
     window.addEventListener('resize', onResize);
 
     return () => {
       window.removeEventListener('resize', onResize);
+      engine.setContextLostListener(null);
       recorderRef.current.dispose();
       engine.dispose();
       rendererRef.current = null;
@@ -614,6 +622,7 @@ export const App: React.FC = () => {
           fps: cfg.fps,
           bitrateMbps: cfg.bitrateMbps,
           codec: cfg.codec,
+          includeWatermark: cfg.includeWatermark,
         };
 
         if (hasLoop) {
@@ -827,8 +836,11 @@ export const App: React.FC = () => {
   // Keyboard transport shortcuts (disabled for Space while flying pointer-locked Free-Cam!)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+        return;
+      }
       const engine = rendererRef.current;
       if (!engine) return;
 
@@ -931,6 +943,14 @@ export const App: React.FC = () => {
           if (isFlyingLocked) return;
           e.preventDefault();
           setBookmarksOpen((prev) => !prev);
+          break;
+        }
+        case '?': {
+          e.preventDefault();
+          if (document.pointerLockElement === canvasRef.current) {
+            document.exitPointerLock?.();
+          }
+          setShortcutsOpen((prev) => !prev);
           break;
         }
         case 's':
@@ -1407,6 +1427,21 @@ export const App: React.FC = () => {
 
           <button
             type="button"
+            title="Keyboard Shortcuts (?)"
+            aria-label="Keyboard shortcuts"
+            aria-expanded={shortcutsOpen}
+            onClick={() => setShortcutsOpen((prev) => !prev)}
+            className={`shrink-0 whitespace-nowrap rounded-md border p-1.5 transition ${
+              shortcutsOpen
+                ? 'border-amber-500/60 bg-amber-500/20 text-amber-300'
+                : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-amber-500/50 hover:text-amber-300'
+            }`}
+          >
+            <HelpCircle className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
             title="Settings"
             aria-label="Settings"
             aria-expanded={settingsOpen}
@@ -1425,6 +1460,31 @@ export const App: React.FC = () => {
       {/* Main Single-Canvas WebGL2 Viewport + Non-Overlapping Safe-Area Overlay Stage */}
       <main className="relative min-h-0 flex-1 overflow-hidden bg-zinc-950">
         <canvas ref={canvasRef} className="block h-full w-full" />
+
+        {webglContextLost && (
+          <div
+            role="alert"
+            className="absolute inset-x-0 top-3 z-40 flex justify-center px-4 pointer-events-none"
+          >
+            <div className="pointer-events-auto flex max-w-md items-center gap-3 rounded-xl border border-amber-500/45 bg-zinc-950/95 px-4 py-3 text-xs text-zinc-100 shadow-2xl backdrop-blur-md">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+              <div className="min-w-0 flex-1">
+                <div className="font-semibold text-amber-200">WebGL GPU context lost</div>
+                <div className="text-[11px] text-zinc-400">
+                  Waiting for browser GPU recovery… or reload to restore the 3D viewport.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md bg-amber-500 px-2.5 py-1.5 text-[11px] font-bold text-zinc-950 hover:bg-amber-400"
+              >
+                <RotateCcw className="h-3 w-3" />
+                Reload
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Layer 1 (z-10): Canvas-aligned Crosshairs / Split Divider & Clamped 3D Ghost Nametags */}
         {hud && hasRuns && !hideHud && (
@@ -1846,6 +1906,7 @@ export const App: React.FC = () => {
         onStartLiveRecord={handleStartLiveRecord}
         onExportComplete={handleStudioExportComplete}
       />
+      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
     </div>
   );
 };

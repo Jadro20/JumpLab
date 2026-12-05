@@ -1,9 +1,12 @@
+import { drawSyncViewWatermark } from './ExportWatermark';
+
 export type LiveRecordCodec = 'auto' | 'vp9' | 'av1' | 'h264-mp4';
 
 export interface LiveRecordOptions {
   fps: 30 | 60;
   bitrateMbps: number;
   codec: LiveRecordCodec;
+  includeWatermark?: boolean;
 }
 
 export interface LiveCodecAvailability {
@@ -55,6 +58,8 @@ export class ClipRecorder {
   private filenameBase = 'syncview-clip';
   private fileExtension: 'webm' | 'mp4' = 'webm';
   private startedAt = 0;
+  private compositeRafId: number | null = null;
+  private compositeCanvas: HTMLCanvasElement | null = null;
 
   get isRecording(): boolean {
     return this.recorder !== null && this.recorder.state === 'recording';
@@ -76,7 +81,36 @@ export class ClipRecorder {
       throw new Error('MediaRecorder / canvas.captureStream is not supported in this browser.');
     }
 
-    const canvasStream = canvas.captureStream(options.fps);
+    let captureSourceCanvas: HTMLCanvasElement = canvas;
+    if (options.includeWatermark) {
+      const compCanvas = document.createElement('canvas');
+      compCanvas.width = Math.max(2, canvas.width || 1280);
+      compCanvas.height = Math.max(2, canvas.height || 720);
+      const compCtx = compCanvas.getContext('2d', { alpha: false });
+      if (compCtx) {
+        const paintFrame = () => {
+          const w = Math.max(2, canvas.width || compCanvas.width);
+          const h = Math.max(2, canvas.height || compCanvas.height);
+          if (compCanvas.width !== w || compCanvas.height !== h) {
+            compCanvas.width = w;
+            compCanvas.height = h;
+          }
+          compCtx.drawImage(canvas, 0, 0, w, h);
+          drawSyncViewWatermark(compCtx, w, h);
+        };
+        paintFrame();
+        const pump = () => {
+          if (this.compositeCanvas !== compCanvas) return;
+          paintFrame();
+          this.compositeRafId = requestAnimationFrame(pump);
+        };
+        this.compositeCanvas = compCanvas;
+        this.compositeRafId = requestAnimationFrame(pump);
+        captureSourceCanvas = compCanvas;
+      }
+    }
+
+    const canvasStream = captureSourceCanvas.captureStream(options.fps);
     const tracks: MediaStreamTrack[] = [...canvasStream.getVideoTracks()];
     if (audioTrack) {
       tracks.push(audioTrack);
@@ -167,6 +201,11 @@ export class ClipRecorder {
   }
 
   private cleanupStream(): void {
+    if (this.compositeRafId !== null) {
+      cancelAnimationFrame(this.compositeRafId);
+      this.compositeRafId = null;
+    }
+    this.compositeCanvas = null;
     if (this.stream) {
       for (const track of this.stream.getVideoTracks()) {
         track.stop();

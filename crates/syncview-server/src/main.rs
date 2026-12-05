@@ -3,16 +3,72 @@ mod items_game;
 mod routes;
 mod state;
 
+use axum::http::{header, HeaderValue, Method};
 use axum::Router;
+#[cfg(not(any(not(debug_assertions), feature = "embed-web")))]
+use open as _;
 use state::AppState;
 use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tower_http::cors::CorsLayer;
+use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::trace::TraceLayer;
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
+
+pub(crate) fn is_allowed_localhost_origin(origin: &str) -> bool {
+    let Some((scheme, rest)) = origin.split_once("://") else {
+        return false;
+    };
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return false;
+    }
+
+    let (host, port_opt) = match rest.split_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (rest, None),
+    };
+
+    if !host.eq_ignore_ascii_case("localhost") && host != "127.0.0.1" {
+        return false;
+    }
+
+    match port_opt {
+        None => true,
+        Some(port) => {
+            !port.is_empty()
+                && port.bytes().all(|b| b.is_ascii_digit())
+                && port.parse::<u16>().is_ok_and(|p| p > 0)
+        }
+    }
+}
+
+fn localhost_cors_layer() -> CorsLayer {
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::predicate(|origin: &HeaderValue, _| {
+            origin.to_str().is_ok_and(is_allowed_localhost_origin)
+        }))
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PATCH,
+            Method::DELETE,
+            Method::OPTIONS,
+        ])
+        .allow_headers([header::CONTENT_TYPE, header::ACCEPT])
+}
+
+async fn shutdown_signal() {
+    match tokio::signal::ctrl_c().await {
+        Ok(()) => {
+            info!("Ctrl+C received — shutting down TF2 Jump SyncView Local Server...");
+        }
+        Err(err) => {
+            warn!("Failed to listen for Ctrl+C shutdown signal: {err}");
+        }
+    }
+}
 
 async fn is_syncview_running_on(port: u16) -> bool {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
@@ -97,16 +153,16 @@ async fn main() -> anyhow::Result<()> {
         Err(err) => return Err(err.into()),
     };
 
-    let app_state = AppState::new();
+    let app_state = AppState::new(port);
 
     let app = Router::new()
         .merge(routes::api_router(app_state))
         .fallback(embedded::fallback_handler)
-        .layer(CorsLayer::permissive())
+        .layer(localhost_cors_layer())
         .layer(TraceLayer::new_for_http());
 
     let url = format!("http://localhost:{port}");
-    info!("TF2 Jump SyncView Local Server listening on {url}");
+    info!("TF2 Jump SyncView Local Server listening on {url} (Press Ctrl+C to stop)");
 
     // In release / embedded single-binary mode, automatically open the user's browser!
     #[cfg(any(not(debug_assertions), feature = "embed-web"))]
@@ -120,6 +176,43 @@ async fn main() -> anyhow::Result<()> {
     #[cfg(not(any(not(debug_assertions), feature = "embed-web")))]
     let _ = no_open;
 
-    axum::serve(listener, app).await?;
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_allowed_localhost_origin;
+
+    #[test]
+    fn allows_valid_localhost_and_loopback_origins() {
+        assert!(is_allowed_localhost_origin("http://localhost"));
+        assert!(is_allowed_localhost_origin("http://localhost:47200"));
+        assert!(is_allowed_localhost_origin("http://localhost:5173"));
+        assert!(is_allowed_localhost_origin("https://localhost:8443"));
+        assert!(is_allowed_localhost_origin("HTTP://LOCALHOST:3000"));
+        assert!(is_allowed_localhost_origin("http://127.0.0.1"));
+        assert!(is_allowed_localhost_origin("http://127.0.0.1:47200"));
+        assert!(is_allowed_localhost_origin("https://127.0.0.1:5173"));
+    }
+
+    #[test]
+    fn rejects_non_localhost_or_malformed_origins() {
+        assert!(!is_allowed_localhost_origin("https://example.com"));
+        assert!(!is_allowed_localhost_origin("http://localhost.evil.com"));
+        assert!(!is_allowed_localhost_origin("http://127.0.0.1.evil.com:47200"));
+        assert!(!is_allowed_localhost_origin("http://evil.com/localhost"));
+        assert!(!is_allowed_localhost_origin("http://user@localhost:47200"));
+        assert!(!is_allowed_localhost_origin("http://localhost:47200/extra"));
+        assert!(!is_allowed_localhost_origin("http://localhost:"));
+        assert!(!is_allowed_localhost_origin("http://localhost:+80"));
+        assert!(!is_allowed_localhost_origin("http://localhost:0"));
+        assert!(!is_allowed_localhost_origin("http://localhost:70000"));
+        assert!(!is_allowed_localhost_origin("ftp://localhost:47200"));
+        assert!(!is_allowed_localhost_origin("file://localhost"));
+        assert!(!is_allowed_localhost_origin("null"));
+        assert!(!is_allowed_localhost_origin(""));
+    }
 }

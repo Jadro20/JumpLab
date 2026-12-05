@@ -1,4 +1,5 @@
 import { DualPovRenderer } from '../modes/DualPovRenderer';
+import { drawSyncViewWatermark } from './ExportWatermark';
 import {
   buildOpusHead,
   colorSpaceToWebmMetadata,
@@ -32,6 +33,8 @@ export interface StudioExportOptions {
   includeAudio: boolean;
   /** Include prespeed lead-in (t < 0) when exporting Full Run */
   includeLeadIn: boolean;
+  /** Composite subtle SyncView corner badge onto exported frames */
+  includeWatermark?: boolean;
 }
 
 export interface StudioExportProgress {
@@ -437,7 +440,7 @@ export async function runStudioExport(
       options.includeAudio,
     );
 
-    if (renderWidth !== width || renderHeight !== height) {
+    if (renderWidth !== width || renderHeight !== height || options.includeWatermark) {
       downsampleCanvas = document.createElement('canvas');
       downsampleCanvas.width = width;
       downsampleCanvas.height = height;
@@ -467,6 +470,9 @@ export async function runStudioExport(
       let frameSource: CanvasImageSource = canvas;
       if (downsampleCanvas && downsampleCtx) {
         downsampleCtx.drawImage(canvas, 0, 0, width, height);
+        if (options.includeWatermark) {
+          drawSyncViewWatermark(downsampleCtx, width, height);
+        }
         frameSource = downsampleCanvas;
       }
 

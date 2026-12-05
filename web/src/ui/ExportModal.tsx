@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
   CheckCircle2,
   Circle,
   Clapperboard,
+  Copy,
   Film,
   Loader2,
   Sparkles,
@@ -14,6 +16,11 @@ import {
   LiveRecordCodec,
   LiveRecordOptions,
 } from '../engine/ClipRecorder';
+import {
+  loadExportWatermarkPreference,
+  saveExportWatermarkPreference,
+  YOUTUBE_CREDIT_TEXT,
+} from '../engine/ExportWatermark';
 import {
   checkWebCodecsSupport,
   computeExportBitrateMbps,
@@ -93,6 +100,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [customEndSec, setCustomEndSec] = useState<number>(10);
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
   const [includeAudio, setIncludeAudio] = useState<boolean>(true);
+  const [includeWatermark, setIncludeWatermark] = useState<boolean>(() =>
+    loadExportWatermarkPreference(),
+  );
+  const [copiedCredit, setCopiedCredit] = useState<boolean>(false);
 
   // Quick Live Record settings
   const [liveResolution, setLiveResolution] = useState<'viewport' | '1080p' | '1440p'>('1440p');
@@ -117,6 +128,17 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     setCustomEndSec(Math.round(maxTimeSec * 10) / 10);
     setPlaybackSpeed(hud?.clock.speed ?? 1);
   }, [open, hasLoop, minTimeSec, maxTimeSec, hud?.clock.speed]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !rendering) {
+        onClose();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [open, rendering, onClose]);
 
   if (!open) return null;
 
@@ -158,6 +180,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       playbackSpeed,
       includeAudio,
       includeLeadIn,
+      includeWatermark,
     };
 
     try {
@@ -186,9 +209,61 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       fps: liveFps,
       bitrateMbps: liveBitrateMbps,
       codec: liveCodec,
+      includeWatermark,
     });
     onClose();
   };
+
+  const handleToggleWatermark = (checked: boolean) => {
+    setIncludeWatermark(checked);
+    saveExportWatermarkPreference(checked);
+  };
+
+  const handleCopyYoutubeCredit = () => {
+    navigator.clipboard?.writeText(YOUTUBE_CREDIT_TEXT).catch(() => {});
+    setCopiedCredit(true);
+    window.setTimeout(() => setCopiedCredit(false), 2000);
+  };
+
+  const creditCard = (
+    <div className="space-y-2 rounded-lg border border-zinc-800 bg-zinc-900/60 p-3">
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <div className="font-semibold text-zinc-200">Credit TF2 Jump SyncView</div>
+          <div className="truncate text-[10px] text-zinc-400" title={YOUTUBE_CREDIT_TEXT}>
+            {YOUTUBE_CREDIT_TEXT}
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={handleCopyYoutubeCredit}
+          className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 transition hover:border-amber-500/60 hover:text-amber-300"
+        >
+          {copiedCredit ? (
+            <>
+              <Check className="h-3.5 w-3.5 text-emerald-400" />
+              <span className="text-emerald-300">Copied!</span>
+            </>
+          ) : (
+            <>
+              <Copy className="h-3.5 w-3.5" />
+              <span>Copy YouTube credit</span>
+            </>
+          )}
+        </button>
+      </div>
+      <label className="flex cursor-pointer items-center gap-2 text-[11px] text-zinc-300">
+        <input
+          type="checkbox"
+          disabled={rendering}
+          checked={includeWatermark}
+          onChange={(e) => handleToggleWatermark(e.target.checked)}
+          className="accent-amber-500"
+        />
+        <span>Include subtle &quot;TF2 Jump SyncView&quot; corner badge on export</span>
+      </label>
+    </div>
+  );
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
@@ -527,6 +602,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 </span>
               </div>
 
+              {creditCard}
+
               {/* Active Render Progress */}
               {rendering && progress && (
                 <div className="space-y-2 rounded-lg border border-amber-500/35 bg-amber-500/10 p-3">
@@ -722,6 +799,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   ))}
                 </div>
               </div>
+
+              {creditCard}
 
               <div className="flex items-center justify-end gap-2 pt-2">
                 <button

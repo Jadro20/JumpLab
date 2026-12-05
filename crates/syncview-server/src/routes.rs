@@ -8,10 +8,9 @@ use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use futures_util::Stream;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::convert::Infallible;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Component, Path as FsPath, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use syncview_bsp::{
@@ -77,7 +76,7 @@ async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
     Json(HealthResponse {
         status: "ok",
         version: env!("CARGO_PKG_VERSION"),
-        port: 47200,
+        port: state.port,
         steam_tf2_detected: cfg.steam_tf2_path.is_some(),
     })
 }
@@ -501,15 +500,13 @@ async fn slice_local_demo(
     let cfg = state.config.read().await.clone();
     cfg.ensure_dirs()?;
 
-    let safe_key: String = body
-        .demo_key
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-        .collect();
-    let dem_path = cfg.demos_dir().join(format!("{safe_key}.dem"));
-    if !dem_path.is_file() {
-        return Err(ApiError(anyhow::anyhow!("Uploaded demo '{safe_key}' not found")));
-    }
+    let safe_key = validate_safe_id(&body.demo_key, "demo key")?;
+    let dem_file = format!("{safe_key}.dem");
+    let dem_path = resolve_existing_contained_file(
+        &cfg.demos_dir(),
+        &[&dem_file],
+        &format!("Uploaded demo '{safe_key}' not found"),
+    )?;
 
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -549,12 +546,13 @@ async fn get_run_track(
     Path(run_id): Path<String>,
 ) -> Result<Response, ApiError> {
     let cfg = state.config.read().await.clone();
-    let safe: String = run_id
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-        .collect();
-    let path = cfg.runs_dir().join(format!("{safe}.syncrun"));
-    let bytes = fs::read(&path).map_err(|_| anyhow::anyhow!("Run '{safe}' not found"))?;
+    let safe = validate_safe_id(&run_id, "run ID")?;
+    let file_name = format!("{safe}.syncrun");
+    let bytes = read_contained_file(
+        &cfg.runs_dir(),
+        &[&file_name],
+        &format!("Run '{safe}' not found"),
+    )?;
     Ok((
         StatusCode::OK,
         [(header::CONTENT_TYPE, "application/octet-stream")],
@@ -566,21 +564,19 @@ async fn get_run_track(
 async fn prepare_map(
     State(state): State<AppState>,
     Path(map_name): Path<String>,
-) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
+    let clean = validate_map_name(&map_name)?;
     let (tx, mut rx) = mpsc::channel::<Event>(32);
 
     tokio::spawn(async move {
-        let clean = sanitize_map_name(&map_name);
-        if clean.is_empty() {
-            let _ = tx
-                .send(sse_json("error", &serde_json::json!({ "message": "Invalid map name" })))
-                .await;
-            return;
-        }
-
         let cfg = state.config.read().await.clone();
         let _ = cfg.ensure_dirs();
-        let map_out_dir = cfg.maps_dir().join(&clean);
+        let Ok(map_out_dir) = verify_contained_dir(&cfg.maps_dir(), &[&clean]) else {
+            let _ = tx
+                .send(sse_json("error", &serde_json::json!({ "message": "Invalid map output directory" })))
+                .await;
+            return;
+        };
         let manifest_path = map_out_dir.join("manifest.json");
 
         // 1. Check compiled map bundle cache
@@ -741,7 +737,7 @@ async fn prepare_map(
             yield Ok(ev);
         }
     };
-    Sse::new(sse_stream).keep_alive(KeepAlive::default())
+    Ok(Sse::new(sse_stream).keep_alive(KeepAlive::default()))
 }
 
 async fn upload_local_bsp(
@@ -758,13 +754,16 @@ async fn upload_local_bsp(
             continue;
         }
         let clean = sanitize_map_name(&fname);
+        if clean.is_empty() || clean.starts_with('.') || clean.contains("..") {
+            return Err(ApiError(anyhow::anyhow!("Invalid uploaded BSP filename '{}'", fname)));
+        }
         let bsp_bytes = tokio::task::spawn_blocking(move || decompress_bsp_bytes_if_needed(&data))
             .await
             .map_err(anyhow::Error::from)??;
         let bsp_path = cfg.bsp_dir().join(format!("{clean}.bsp"));
         fs::write(&bsp_path, &bsp_bytes)?;
 
-        let out_dir = cfg.maps_dir().join(&clean);
+        let out_dir = verify_contained_dir(&cfg.maps_dir(), &[&clean])?;
         let vpks = find_vpk_dirs(cfg.steam_tf2_path.as_deref());
         let loose_roots = find_loose_asset_roots(cfg.steam_tf2_path.as_deref());
         info!("Compiling uploaded BSP {}", bsp_path.display());
@@ -795,7 +794,7 @@ async fn get_drone_brushes(
     Path(map_name): Path<String>,
 ) -> Result<Json<Vec<syncview_bsp::DroneBrushFaces>>, ApiError> {
     let cfg = state.config.read().await.clone();
-    let clean = sanitize_map_name(&map_name);
+    let clean = validate_map_name(&map_name)?;
     let Some((path, _)) = find_local_bsp(&clean, cfg.steam_tf2_path.as_deref(), &cfg.bsp_dir()) else {
         return Ok(Json(Vec::new()));
     };
@@ -809,10 +808,13 @@ async fn get_map_bundle(
     Path(map_name): Path<String>,
 ) -> Result<Json<MapBundleManifest>, ApiError> {
     let cfg = state.config.read().await.clone();
-    let clean = sanitize_map_name(&map_name);
-    let raw = fs::read_to_string(cfg.maps_dir().join(&clean).join("manifest.json"))
-        .map_err(|_| anyhow::anyhow!("Map bundle '{clean}' not compiled yet"))?;
-    let manifest: MapBundleManifest = serde_json::from_str(&raw)?;
+    let clean = validate_map_name(&map_name)?;
+    let bytes = read_contained_file(
+        &cfg.maps_dir(),
+        &[&clean, "manifest.json"],
+        &format!("Map bundle '{clean}' not compiled yet"),
+    )?;
+    let manifest: MapBundleManifest = serde_json::from_slice(&bytes)?;
     Ok(Json(manifest))
 }
 
@@ -821,9 +823,12 @@ async fn get_map_geometry(
     Path(map_name): Path<String>,
 ) -> Result<Response, ApiError> {
     let cfg = state.config.read().await.clone();
-    let clean = sanitize_map_name(&map_name);
-    let bytes = fs::read(cfg.maps_dir().join(&clean).join("geometry.bin"))
-        .map_err(|_| anyhow::anyhow!("geometry.bin missing for '{clean}'"))?;
+    let clean = validate_map_name(&map_name)?;
+    let bytes = read_contained_file(
+        &cfg.maps_dir(),
+        &[&clean, "geometry.bin"],
+        &format!("geometry.bin missing for '{clean}'"),
+    )?;
     Ok((
         StatusCode::OK,
         [(header::CONTENT_TYPE, "application/octet-stream")],
@@ -837,8 +842,8 @@ async fn get_map_triggers(
     Path(map_name): Path<String>,
 ) -> Result<Response, ApiError> {
     let cfg = state.config.read().await.clone();
-    let clean = sanitize_map_name(&map_name);
-    let bytes = fs::read(cfg.maps_dir().join(&clean).join("triggers.bin")).unwrap_or_default();
+    let clean = validate_map_name(&map_name)?;
+    let bytes = read_optional_contained_file(&cfg.maps_dir(), &[&clean, "triggers.bin"])?;
     Ok((
         StatusCode::OK,
         [(header::CONTENT_TYPE, "application/octet-stream")],
@@ -852,9 +857,12 @@ async fn get_map_lightmap(
     Path(map_name): Path<String>,
 ) -> Result<Response, ApiError> {
     let cfg = state.config.read().await.clone();
-    let clean = sanitize_map_name(&map_name);
-    let bytes = fs::read(cfg.maps_dir().join(&clean).join("lightmap.png"))
-        .map_err(|_| anyhow::anyhow!("lightmap.png missing for '{clean}'"))?;
+    let clean = validate_map_name(&map_name)?;
+    let bytes = read_contained_file(
+        &cfg.maps_dir(),
+        &[&clean, "lightmap.png"],
+        &format!("lightmap.png missing for '{clean}'"),
+    )?;
     Ok((
         StatusCode::OK,
         [(header::CONTENT_TYPE, "image/png")],
@@ -924,7 +932,7 @@ async fn get_tf2_model_manifest(
     };
     let cfg = state.config.read().await.clone();
     let _ = cfg.ensure_dirs();
-    let out_dir = cfg.models_dir().join(&key);
+    let out_dir = verify_contained_dir(&cfg.models_dir(), &[&key])?;
     let vpks = find_vpk_dirs(cfg.steam_tf2_path.as_deref());
     let loose_roots = find_loose_asset_roots(cfg.steam_tf2_path.as_deref());
     if vpks.is_empty() && loose_roots.is_empty() {
@@ -1040,12 +1048,16 @@ async fn get_tf2_cosmetic_manifest(
     if !clean_path.starts_with("models/")
         || !clean_path.ends_with(".mdl")
         || clean_path.contains("..")
+        || clean_path.contains('\0')
+        || clean_path
+            .split('/')
+            .any(|seg| seg.is_empty() || seg == "." || seg == "..")
     {
         return Err(ApiError(anyhow::anyhow!("Invalid cosmetic model path '{}'", raw_path)));
     }
 
     let key = hash_cosmetic_key(&clean_path, q.skin);
-    let out_dir = cfg.models_dir().join(&key);
+    let out_dir = verify_contained_dir(&cfg.models_dir(), &[&key])?;
     let skin = q.skin;
     let manifest = tokio::task::spawn_blocking(move || {
         compile_standalone_mdl_to_bundle(&key, &clean_path, skin, &vpks, &loose_roots, &out_dir)
@@ -1067,8 +1079,11 @@ async fn get_tf2_model_geometry(
         return Err(ApiError(anyhow::anyhow!("Unknown TF2 model key '{key}'")));
     }
     let cfg = state.config.read().await.clone();
-    let bytes = fs::read(cfg.models_dir().join(&key).join("geometry.bin"))
-        .map_err(|_| anyhow::anyhow!("TF2 model '{key}' geometry not compiled yet"))?;
+    let bytes = read_contained_file(
+        &cfg.models_dir(),
+        &[&key, "geometry.bin"],
+        &format!("TF2 model '{key}' geometry not compiled yet"),
+    )?;
     Ok((
         StatusCode::OK,
         [
@@ -1088,8 +1103,11 @@ async fn get_tf2_model_animations(
         return Err(ApiError(anyhow::anyhow!("Unknown TF2 model key '{key}'")));
     }
     let cfg = state.config.read().await.clone();
-    let bytes = fs::read(cfg.models_dir().join(&key).join("animations.bin"))
-        .map_err(|_| anyhow::anyhow!("TF2 model '{key}' animations not available"))?;
+    let bytes = read_contained_file(
+        &cfg.models_dir(),
+        &[&key, "animations.bin"],
+        &format!("TF2 model '{key}' animations not available"),
+    )?;
     Ok((
         StatusCode::OK,
         [
@@ -1153,13 +1171,13 @@ async fn get_tf2_model_texture(
     if !is_valid_cached_model_key(&key) {
         return Err(ApiError(anyhow::anyhow!("Unknown TF2 model key '{key}'")));
     }
-    let safe_file: String = file
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '_' || *c == '-')
-        .collect();
+    let safe_file = validate_safe_filename(&file)?;
     let cfg = state.config.read().await.clone();
-    let bytes = fs::read(cfg.models_dir().join(&key).join("textures").join(&safe_file))
-        .map_err(|_| anyhow::anyhow!("TF2 model texture '{safe_file}' missing for '{key}'"))?;
+    let bytes = read_contained_file(
+        &cfg.models_dir(),
+        &[&key, "textures", safe_file],
+        &format!("TF2 model texture '{safe_file}' missing for '{key}'"),
+    )?;
     Ok((
         StatusCode::OK,
         [
@@ -1237,13 +1255,13 @@ async fn get_map_skybox(
     Path((map_name, file)): Path<(String, String)>,
 ) -> Result<Response, ApiError> {
     let cfg = state.config.read().await.clone();
-    let clean = sanitize_map_name(&map_name);
-    let safe_file: String = file
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '_' || *c == '-')
-        .collect();
-    let bytes = fs::read(cfg.maps_dir().join(&clean).join("skybox").join(&safe_file))
-        .map_err(|_| anyhow::anyhow!("skybox face '{safe_file}' missing for '{clean}'"))?;
+    let clean = validate_map_name(&map_name)?;
+    let safe_file = validate_safe_filename(&file)?;
+    let bytes = read_contained_file(
+        &cfg.maps_dir(),
+        &[&clean, "skybox", safe_file],
+        &format!("skybox face '{safe_file}' missing for '{clean}'"),
+    )?;
     Ok((
         StatusCode::OK,
         [
@@ -1260,13 +1278,13 @@ async fn get_map_texture(
     Path((map_name, file)): Path<(String, String)>,
 ) -> Result<Response, ApiError> {
     let cfg = state.config.read().await.clone();
-    let clean = sanitize_map_name(&map_name);
-    let safe_file: String = file
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '_' || *c == '-')
-        .collect();
-    let bytes = fs::read(cfg.maps_dir().join(&clean).join("textures").join(&safe_file))
-        .map_err(|_| anyhow::anyhow!("texture '{safe_file}' missing for '{clean}'"))?;
+    let clean = validate_map_name(&map_name)?;
+    let safe_file = validate_safe_filename(&file)?;
+    let bytes = read_contained_file(
+        &cfg.maps_dir(),
+        &[&clean, "textures", safe_file],
+        &format!("texture '{safe_file}' missing for '{clean}'"),
+    )?;
     Ok((
         StatusCode::OK,
         [
@@ -1281,26 +1299,136 @@ async fn get_map_texture(
 async fn proxy_tempus(
     State(state): State<AppState>,
     Path(sub_path): Path<String>,
-    Query(params): Query<HashMap<String, String>>,
+    Query(params): Query<Vec<(String, String)>>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let query_str = if params.is_empty() {
-        None
-    } else {
-        Some(
-            params
-                .into_iter()
-                .map(|(k, v)| format!("{k}={v}"))
-                .collect::<Vec<_>>()
-                .join("&"),
-        )
-    };
-    let val = state
-        .tempus
-        .proxy_get(&sub_path, query_str.as_deref())
-        .await?;
+    let val = state.tempus.proxy_get(&sub_path, &params).await?;
     Ok(Json(val))
 }
 
+fn validate_safe_filename(file: &str) -> Result<&str, ApiError> {
+    if file.is_empty()
+        || file.len() > 255
+        || file.starts_with('.')
+        || file.ends_with('.')
+        || file.contains("..")
+        || file.contains(['/', '\\', ':', '\0'])
+        || !file
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-')
+    {
+        return Err(ApiError(anyhow::anyhow!("Invalid filename '{file}'")));
+    }
+    Ok(file)
+}
+
+fn validate_safe_id<'a>(id: &'a str, label: &str) -> Result<&'a str, ApiError> {
+    if id.is_empty()
+        || id.len() > 128
+        || id.starts_with('.')
+        || id.contains("..")
+        || id.contains(['/', '\\', ':', '\0'])
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(ApiError(anyhow::anyhow!("Invalid {label} '{id}'")));
+    }
+    Ok(id)
+}
+
+fn validate_map_name(map_name: &str) -> Result<String, ApiError> {
+    if map_name.is_empty()
+        || map_name.len() > 128
+        || map_name.starts_with('.')
+        || map_name.ends_with('.')
+        || map_name.contains("..")
+        || map_name.contains(['/', '\\', ':', '\0'])
+        || !map_name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
+    {
+        return Err(ApiError(anyhow::anyhow!("Invalid map name '{map_name}'")));
+    }
+    let clean = sanitize_map_name(map_name);
+    if clean.is_empty() || clean.starts_with('.') || clean.contains("..") {
+        return Err(ApiError(anyhow::anyhow!("Invalid map name '{map_name}'")));
+    }
+    Ok(clean)
+}
+
+fn join_normal_segments(base_dir: &FsPath, segments: &[&str]) -> Result<PathBuf, ApiError> {
+    let mut path = base_dir.to_path_buf();
+    for seg in segments {
+        if seg.is_empty() || *seg == "." || *seg == ".." {
+            return Err(ApiError(anyhow::anyhow!("Invalid path segment '{seg}'")));
+        }
+        let mut comps = FsPath::new(seg).components();
+        match (comps.next(), comps.next()) {
+            (Some(Component::Normal(_)), None) => path.push(seg),
+            _ => return Err(ApiError(anyhow::anyhow!("Invalid path segment '{seg}'"))),
+        }
+    }
+    Ok(path)
+}
+
+fn resolve_existing_contained_file(
+    base_dir: &FsPath,
+    segments: &[&str],
+    missing_msg: &str,
+) -> Result<PathBuf, ApiError> {
+    let candidate = join_normal_segments(base_dir, segments)?;
+    let Ok(canon_base) = fs::canonicalize(base_dir) else {
+        return Err(ApiError(anyhow::anyhow!("{missing_msg}")));
+    };
+    let Ok(canon_target) = fs::canonicalize(&candidate) else {
+        return Err(ApiError(anyhow::anyhow!("{missing_msg}")));
+    };
+    if !canon_target.starts_with(&canon_base) || canon_target == canon_base {
+        return Err(ApiError(anyhow::anyhow!("Path escapes allowed directory")));
+    }
+    if !canon_target.is_file() {
+        return Err(ApiError(anyhow::anyhow!("{missing_msg}")));
+    }
+    Ok(canon_target)
+}
+
+fn read_contained_file(
+    base_dir: &FsPath,
+    segments: &[&str],
+    missing_msg: &str,
+) -> Result<Vec<u8>, ApiError> {
+    let path = resolve_existing_contained_file(base_dir, segments, missing_msg)?;
+    fs::read(&path).map_err(|_| anyhow::anyhow!("{missing_msg}").into())
+}
+
+fn read_optional_contained_file(base_dir: &FsPath, segments: &[&str]) -> Result<Vec<u8>, ApiError> {
+    let candidate = join_normal_segments(base_dir, segments)?;
+    let Ok(canon_base) = fs::canonicalize(base_dir) else {
+        return Ok(Vec::new());
+    };
+    let Ok(canon_target) = fs::canonicalize(&candidate) else {
+        return Ok(Vec::new());
+    };
+    if !canon_target.starts_with(&canon_base) || canon_target == canon_base {
+        return Err(ApiError(anyhow::anyhow!("Path escapes allowed directory")));
+    }
+    Ok(fs::read(&canon_target).unwrap_or_default())
+}
+
+fn verify_contained_dir(base_dir: &FsPath, segments: &[&str]) -> Result<PathBuf, ApiError> {
+    fs::create_dir_all(base_dir)?;
+    let candidate = join_normal_segments(base_dir, segments)?;
+    let canon_base = fs::canonicalize(base_dir)?;
+    if candidate.exists() {
+        let canon_target = fs::canonicalize(&candidate)?;
+        if !canon_target.starts_with(&canon_base) {
+            return Err(ApiError(anyhow::anyhow!("Path escapes allowed directory")));
+        }
+    }
+    Ok(candidate)
+}
+
+#[derive(Debug)]
 struct ApiError(anyhow::Error);
 
 impl<E: Into<anyhow::Error>> From<E> for ApiError {
@@ -1317,5 +1445,83 @@ impl IntoResponse for ApiError {
             Json(serde_json::json!({ "error": self.0.to_string() })),
         )
             .into_response()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_safe_filenames_strictly() {
+        assert_eq!(validate_safe_filename("0.png").unwrap(), "0.png");
+        assert_eq!(validate_safe_filename("sky_bk-01.png").unwrap(), "sky_bk-01.png");
+
+        for bad in [
+            "",
+            ".",
+            "..",
+            ".hidden",
+            ".env",
+            "foo..bar.png",
+            "../secret.png",
+            "..\\secret.png",
+            "sub/0.png",
+            "sub\\0.png",
+            "C:0.png",
+            "0.png.",
+            "bad name.png",
+            "bad\0.png",
+        ] {
+            let err = validate_safe_filename(bad);
+            assert!(err.is_err(), "expected filename '{bad}' to be rejected");
+            let resp = err.unwrap_err().into_response();
+            assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        }
+    }
+
+    #[test]
+    fn validates_safe_ids_and_map_names_strictly() {
+        assert_eq!(validate_safe_id("tempus-8882952", "run ID").unwrap(), "tempus-8882952");
+        assert_eq!(validate_safe_id("local_1234", "demo key").unwrap(), "local_1234");
+        assert!(validate_safe_id("..foo", "run ID").is_err());
+        assert!(validate_safe_id("foo.bar", "run ID").is_err());
+        assert!(validate_safe_id("foo/bar", "run ID").is_err());
+        assert!(validate_safe_id("", "run ID").is_err());
+
+        assert_eq!(validate_map_name("jump_odyssey").unwrap(), "jump_odyssey");
+        assert_eq!(validate_map_name("jump_quba_v1.2").unwrap(), "jump_quba_v1.2");
+        assert!(validate_map_name("..").is_err());
+        assert!(validate_map_name(".hidden").is_err());
+        assert!(validate_map_name("../jump_beef").is_err());
+        assert!(validate_map_name("jump/beef").is_err());
+        assert!(validate_map_name("jump\\beef").is_err());
+        assert!(validate_map_name("jump..beef").is_err());
+        assert!(validate_map_name("jump beef").is_err());
+    }
+
+    #[test]
+    fn containment_reads_inside_base_and_rejects_escapes() {
+        let root = std::env::temp_dir().join(format!(
+            "syncview-path-test-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let maps_dir = root.join("maps");
+        let tex_dir = maps_dir.join("jump_test").join("textures");
+        fs::create_dir_all(&tex_dir).unwrap();
+        fs::write(tex_dir.join("0.png"), b"png-bytes").unwrap();
+        fs::write(root.join("outside.txt"), b"secret").unwrap();
+
+        let bytes = read_contained_file(&maps_dir, &["jump_test", "textures", "0.png"], "missing")
+            .expect("contained file should load");
+        assert_eq!(bytes, b"png-bytes");
+
+        assert!(read_contained_file(&maps_dir, &["..", "outside.txt"], "missing").is_err());
+        assert!(read_contained_file(&maps_dir, &["jump_test", "textures", "missing.png"], "missing").is_err());
+
+        let _ = fs::remove_dir_all(&root);
     }
 }
