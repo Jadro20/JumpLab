@@ -47,7 +47,20 @@ try {
     }
 
     Invoke-CheckedStep "5/6 Building release binary (syncview-server)" {
-        cargo build --release -p syncview-server
+        $prevEncoded = $env:CARGO_ENCODED_RUSTFLAGS
+        try {
+            $remapFlags = @()
+            if ($env:USERPROFILE) {
+                $remapFlags += "--remap-path-prefix=$($env:USERPROFILE)=/home"
+                $remapFlags += "--remap-path-prefix=$($env:USERPROFILE)\.cargo=/cargo"
+            }
+            $remapFlags += "--remap-path-prefix=$repoRoot=/src"
+            $env:CARGO_ENCODED_RUSTFLAGS = ($remapFlags -join [char]0x1f)
+            cargo build --release -p syncview-server
+        }
+        finally {
+            $env:CARGO_ENCODED_RUSTFLAGS = $prevEncoded
+        }
     }
 
     Write-Host ""
