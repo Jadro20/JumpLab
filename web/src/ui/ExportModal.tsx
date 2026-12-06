@@ -260,7 +260,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           onChange={(e) => handleToggleWatermark(e.target.checked)}
           className="accent-amber-500"
         />
-        <span>Include subtle &quot;TF2 Jump SyncView&quot; corner badge on export</span>
+        <span>Include subtle &quot;TF2 Jump SyncView · by Jadro&quot; corner badge on export</span>
       </label>
     </div>
   );

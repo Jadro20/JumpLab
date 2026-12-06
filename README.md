@@ -9,6 +9,9 @@ Built with **Rust** (`axum`, `tf-demo-parser`, `vbsp`, `rust-embed`) and **TypeS
 ![Version](https://img.shields.io/badge/version-0.9.0-f59e0b?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-22c55e?style=flat-square)
 ![Stack](https://img.shields.io/badge/Rust_+_Three.js-WebGL2-3b82f6?style=flat-square)
+![Made by Jadro](https://img.shields.io/badge/made_by-Jadro-5865F2?style=flat-square&logo=discord&logoColor=white)
+
+*Made by **Jadro** (Discord: `Jadro`)*
 
 <br />
 
@@ -193,12 +196,12 @@ Press **`?`** anywhere in the viewer (or click **`?`** in the top bar) to open t
 
 ## License & Crediting TF2 Jump SyncView
 
-TF2 Jump SyncView is released under the **[MIT License](LICENSE)** — free for personal and commercial use.
+TF2 Jump SyncView is made by **Jadro** (Discord: `Jadro`) and released under the **[MIT License](LICENSE)** — free for personal and commercial use.
 
 If you use TF2 Jump SyncView (especially **Auto Drone** or **Dual POV** renders) in YouTube videos, streams, or jump movies, crediting the app in your description or end credits is warmly appreciated! You can copy a credit line directly from the **Export** modal (**Copy YouTube credit**), or paste:
 
 ```text
-Rendered with TF2 Jump SyncView
+Rendered with TF2 Jump SyncView by Jadro — https://github.com/Jadro20/tf2-jump-syncview-local
 ```
 
 > **Disclaimer:** TF2 Jump SyncView is a fan-made community tool and is not affiliated with or endorsed by Valve Corporation. *Team Fortress 2* and all related game assets, maps, models, textures, and sounds are the property of Valve Corporation.

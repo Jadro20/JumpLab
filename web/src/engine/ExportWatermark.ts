@@ -1,7 +1,7 @@
 const WATERMARK_KEY = 'syncview.exportWatermark.v1';
 
 export const YOUTUBE_CREDIT_TEXT =
-  'Rendered with TF2 Jump SyncView (3D TF2 Jump & Drone Replay Viewer)';
+  'Rendered with TF2 Jump SyncView by Jadro — https://github.com/Jadro20/tf2-jump-syncview-local';
 
 export function loadExportWatermarkPreference(): boolean {
   try {
@@ -64,7 +64,7 @@ export function drawSyncViewWatermark(
   ctx.save();
 
   ctx.font = `600 ${fontSize}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
-  const label = 'TF2 Jump SyncView';
+  const label = 'TF2 Jump SyncView · by Jadro';
   const textWidth = ctx.measureText(label).width;
   const pillW = Math.round(padX * 2 + badgeSize + gap + textWidth);
 

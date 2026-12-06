@@ -58,10 +58,11 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
+      VALUE "CompanyName", "Jadro"
       VALUE "FileDescription", "TF2 Jump SyncView - Local 3D Viewer"
       VALUE "FileVersion", "{version_str}"
       VALUE "InternalName", "syncview-server"
-      VALUE "LegalCopyright", "Copyright (c) 2026 TF2 Jump SyncView Contributors (MIT)"
+      VALUE "LegalCopyright", "Copyright (c) 2026 Jadro (MIT)"
       VALUE "OriginalFilename", "syncview-server.exe"
       VALUE "ProductName", "TF2 Jump SyncView"
       VALUE "ProductVersion", "{version_str}"
