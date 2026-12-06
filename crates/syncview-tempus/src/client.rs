@@ -107,7 +107,7 @@ impl Default for TempusClient {
 impl TempusClient {
     pub fn new() -> Self {
         let http = Client::builder()
-            .user_agent(concat!("tf2-jump-syncview-local/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("jumplab/", env!("CARGO_PKG_VERSION")))
             .build()
             .expect("build reqwest client");
         Self { http }

@@ -55,7 +55,7 @@ mod dev {
             StatusCode::OK,
             [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
             r#"<!doctype html><html><body style="background:#09090b;color:#f4f4f5;font-family:sans-serif;padding:2rem">
-            <h2>TF2 Jump SyncView Local Server (Dev Mode)</h2>
+            <h2>JumpLab Local Server (Dev Mode)</h2>
             <p>API server is running on <code>http://localhost:47200</code>.</p>
             <p>Start the Vite frontend with <code>npm --prefix web run dev</code> and open <a style="color:#f59e0b" href="http://localhost:5173">http://localhost:5173</a>, or build the bundle with <code>npm --prefix web run build</code>.</p>
             </body></html>"#,

@@ -229,7 +229,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     <div className="space-y-2 rounded-lg border border-zinc-800 bg-zinc-900/60 p-3">
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
-          <div className="font-semibold text-zinc-200">Credit TF2 Jump SyncView</div>
+          <div className="font-semibold text-zinc-200">Credit JumpLab</div>
           <div className="truncate text-[10px] text-zinc-400" title={YOUTUBE_CREDIT_TEXT}>
             {YOUTUBE_CREDIT_TEXT}
           </div>
@@ -260,7 +260,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           onChange={(e) => handleToggleWatermark(e.target.checked)}
           className="accent-amber-500"
         />
-        <span>Include subtle &quot;TF2 Jump SyncView · by Jadro&quot; corner badge on export</span>
+        <span>Include subtle &quot;JumpLab · by Jadro&quot; corner badge on export</span>
       </label>
     </div>
   );
@@ -329,7 +329,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               {!webCodecs.video && (
                 <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
                   WebCodecs VideoEncoder is not available in this browser. Switch to{' '}
-                  <strong>Quick Live Record</strong> or open SyncView in Chrome / Edge.
+                  <strong>Quick Live Record</strong> or open JumpLab in Chrome / Edge.
                 </div>
               )}
 

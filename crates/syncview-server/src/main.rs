@@ -62,7 +62,7 @@ fn localhost_cors_layer() -> CorsLayer {
 async fn shutdown_signal() {
     match tokio::signal::ctrl_c().await {
         Ok(()) => {
-            info!("Ctrl+C received — shutting down TF2 Jump SyncView Local Server...");
+            info!("Ctrl+C received — shutting down JumpLab Local Server...");
         }
         Err(err) => {
             warn!("Failed to listen for Ctrl+C shutdown signal: {err}");
@@ -104,6 +104,7 @@ async fn main() -> anyhow::Result<()> {
         .windows(2)
         .find(|w| w[0] == "--port")
         .and_then(|w| w[1].parse::<u16>().ok())
+        .or_else(|| std::env::var("JUMPLAB_PORT").ok().and_then(|v| v.parse().ok()))
         .or_else(|| std::env::var("SYNCVIEW_PORT").ok().and_then(|v| v.parse().ok()));
     let requested_port = explicit_port.unwrap_or(47200);
 
@@ -120,13 +121,13 @@ async fn main() -> anyhow::Result<()> {
                 #[cfg(any(not(debug_assertions), feature = "embed-web"))]
                 if !no_open {
                     info!(
-                        "TF2 Jump SyncView is already running at {existing_url} — opening browser."
+                        "JumpLab is already running at {existing_url} — opening browser."
                     );
                     let _ = open::that(&existing_url);
                     return Ok(());
                 }
                 anyhow::bail!(
-                    "Port {requested_port} is already in use by another SyncView instance ({existing_url}). Close the existing server or pass --port <PORT>."
+                    "Port {requested_port} is already in use by another JumpLab instance ({existing_url}). Close the existing server or pass --port <PORT>."
                 );
             }
 
@@ -142,7 +143,7 @@ async fn main() -> anyhow::Result<()> {
                         .await
                 {
                     warn!(
-                        "Port {requested_port} is busy; starting TF2 Jump SyncView on http://localhost:{candidate} instead."
+                        "Port {requested_port} is busy; starting JumpLab on http://localhost:{candidate} instead."
                     );
                     bound = Some((l, candidate));
                     break;
@@ -162,7 +163,7 @@ async fn main() -> anyhow::Result<()> {
         .layer(TraceLayer::new_for_http());
 
     let url = format!("http://localhost:{port}");
-    info!("TF2 Jump SyncView Local Server listening on {url} (Press Ctrl+C to stop)");
+    info!("JumpLab Local Server listening on {url} (Press Ctrl+C to stop)");
 
     // In release / embedded single-binary mode, automatically open the user's browser!
     #[cfg(any(not(debug_assertions), feature = "embed-web"))]

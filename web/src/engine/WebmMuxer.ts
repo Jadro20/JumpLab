@@ -242,8 +242,8 @@ export function muxWebm(
   const safeDurationMs = Math.max(1, totalDurationMs);
   const infoEl = ebmlMaster(0x1549a966, [
     ebmlUint(0x2ad7b1, 1_000_000), // TimestampScale = 1ms
-    ebmlString(0x4d80, 'SyncView Studio'), // MuxingApp
-    ebmlString(0x5741, 'SyncView Studio'), // WritingApp
+    ebmlString(0x4d80, 'JumpLab Studio'), // MuxingApp
+    ebmlString(0x5741, 'JumpLab Studio'), // WritingApp
     ebmlFloat64(0x4489, safeDurationMs), // Duration
   ]);
 

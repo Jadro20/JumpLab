@@ -32,7 +32,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   }
 
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo): void {
-    console.error('[SyncView ErrorBoundary]', error, errorInfo);
+    console.error('[JumpLab ErrorBoundary]', error, errorInfo);
     this.setState({
       componentStack: errorInfo.componentStack ?? null,
     });
@@ -41,7 +41,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   private handleCopy = () => {
     const { error, componentStack } = this.state;
     const text = [
-      `TF2 Jump SyncView Error: ${error?.message ?? 'Unknown error'}`,
+      `JumpLab Error: ${error?.message ?? 'Unknown error'}`,
       error?.stack ? `\nStack:\n${error.stack}` : '',
       componentStack ? `\nComponent Stack:${componentStack}` : '',
     ].join('');
@@ -67,7 +67,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
                 SV
               </span>
               <h1 className="text-sm font-semibold tracking-tight text-zinc-100">
-                TF2 Jump SyncView — Unexpected Error
+                JumpLab — Unexpected Error
               </h1>
             </div>
             <AlertTriangle className="h-4 w-4 text-rose-400" />

@@ -3,6 +3,10 @@ name = "syncview-server"
 version.workspace = true
 edition.workspace = true
 
+[[bin]]
+name = "jumplab"
+path = "src/main.rs"
+
 [features]
 default = []
 embed-web = []

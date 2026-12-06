@@ -617,7 +617,7 @@ export async function runStudioExport(
   const resTag =
     options.resolution === 'viewport' ? `${width}x${height}` : options.resolution;
   const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-  const filename = `syncview-${mapSlug}-${resTag}-${fps}fps-${ts}.webm`;
+  const filename = `jumplab-${mapSlug}-${resTag}-${fps}fps-${ts}.webm`;
 
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

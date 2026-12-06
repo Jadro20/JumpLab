@@ -1,7 +1,7 @@
 const WATERMARK_KEY = 'syncview.exportWatermark.v1';
 
 export const YOUTUBE_CREDIT_TEXT =
-  'Rendered with TF2 Jump SyncView by Jadro — https://github.com/Jadro20/tf2-jump-syncview-local';
+  'Rendered with JumpLab by Jadro — https://github.com/Jadro20/jumplab';
 
 export function loadExportWatermarkPreference(): boolean {
   try {
@@ -42,7 +42,7 @@ function fillRoundedRect(
 }
 
 /**
- * Draws a subtle, resolution-scaled translucent "TF2 Jump SyncView" corner badge
+ * Draws a subtle, resolution-scaled translucent "JumpLab · by Jadro" corner badge
  * onto the bottom-right corner of an exported video frame.
  */
 export function drawSyncViewWatermark(
@@ -64,7 +64,7 @@ export function drawSyncViewWatermark(
   ctx.save();
 
   ctx.font = `600 ${fontSize}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
-  const label = 'TF2 Jump SyncView · by Jadro';
+  const label = 'JumpLab · by Jadro';
   const textWidth = ctx.measureText(label).width;
   const pillW = Math.round(padX * 2 + badgeSize + gap + textWidth);
 
@@ -79,7 +79,7 @@ export function drawSyncViewWatermark(
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
   ctx.stroke();
 
-  // Amber SV monogram square
+  // Amber JL monogram square
   const bx = x + padX;
   const by = y + Math.round((pillH - badgeSize) / 2);
   fillRoundedRect(ctx, bx, by, badgeSize, badgeSize, Math.round(4 * scale));
@@ -90,7 +90,7 @@ export function drawSyncViewWatermark(
   ctx.fillStyle = '#09090b';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('SV', bx + badgeSize / 2, by + badgeSize / 2 + 0.5 * scale);
+  ctx.fillText('JL', bx + badgeSize / 2, by + badgeSize / 2 + 0.5 * scale);
 
   // Label text
   ctx.font = `600 ${fontSize}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;

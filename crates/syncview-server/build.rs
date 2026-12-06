@@ -5,7 +5,7 @@ use std::process::Command;
 
 fn main() {
     println!("cargo:rerun-if-changed=../../web/dist");
-    println!("cargo:rerun-if-changed=assets/syncview.ico");
+    println!("cargo:rerun-if-changed=assets/jumplab.ico");
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         embed_windows_resources();
@@ -21,7 +21,7 @@ fn embed_windows_resources() {
         Ok(dir) => PathBuf::from(dir),
         Err(_) => return,
     };
-    let icon_path = manifest_dir.join("assets").join("syncview.ico");
+    let icon_path = manifest_dir.join("assets").join("jumplab.ico");
     if !icon_path.is_file() {
         println!(
             "cargo:warning=Windows icon not found at {}; skipping resource embedding",
@@ -59,12 +59,12 @@ BEGIN
     BLOCK "040904B0"
     BEGIN
       VALUE "CompanyName", "Jadro"
-      VALUE "FileDescription", "TF2 Jump SyncView - Local 3D Viewer"
+      VALUE "FileDescription", "JumpLab - TF2 Jump 3D Replay & Drone Studio"
       VALUE "FileVersion", "{version_str}"
-      VALUE "InternalName", "syncview-server"
+      VALUE "InternalName", "jumplab"
       VALUE "LegalCopyright", "Copyright (c) 2026 Jadro (MIT)"
-      VALUE "OriginalFilename", "syncview-server.exe"
-      VALUE "ProductName", "TF2 Jump SyncView"
+      VALUE "OriginalFilename", "jumplab.exe"
+      VALUE "ProductName", "JumpLab"
       VALUE "ProductVersion", "{version_str}"
     END
   END

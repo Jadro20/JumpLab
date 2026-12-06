@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-echo "Starting TF2 Jump SyncView dev servers..."
+echo "Starting JumpLab dev servers..."
 cargo run -p syncview-server -- --no-open &
 RUST_PID=$!
 trap 'kill $RUST_PID 2>/dev/null || true' EXIT

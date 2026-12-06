@@ -1,6 +1,6 @@
 <div align="center">
 
-# TF2 Jump SyncView
+# JumpLab
 
 **A fast, self-contained local 3D Team Fortress 2 jump demo viewer & cinematic drone camera studio.**
 
@@ -62,14 +62,14 @@ Built with **Rust** (`axum`, `tf-demo-parser`, `vbsp`, `rust-embed`) and **TypeS
 - **Multi-Runner Shared Race & Auto Drone (`v1` / `v2` / `v3`):** Race up to 40 runners simultaneously with predictive spline camera planning, **Rocket POV** sync cues, and per-section follow distance overrides.
 - **Source Lightmapped Maps & Open-Sky Occlusion:** Compiles `.bsp` brushes, displacements, and `LUMP_LIGHTING` / `LUMP_LIGHTING_HDR` lightmaps, pulls textures from embedded BSP pakfiles, local Steam TF2 VPKs, or FastDL `.bsp.bz2` mirrors, and depth-occludes `SKY`/`SKY2D` brushes so stacked rooms on layered maps like `jump_odyssey` never bleed through open skies.
 - **Authentic TF2 Audio Mixer:** Spatialized launch & blast soundtracks decoded straight from local TF2 WAVs (or synthesized fallback) with presets (`Game playback`, `Jump timing`, `Solo runner`), distance falloff, stereo width, and tail trimming.
-- **Docked Safe-Area UI & Single-Binary Portable Release:** Non-overlapping side drawers for Settings and Audio Mixer, collapsible 40-slot Runner Roster, built-in `?` hotkey guide, and a standalone executable (`syncview-server.exe`) that embeds the entire web UI.
+- **Docked Safe-Area UI & Single-Binary Portable Release:** Non-overlapping side drawers for Settings and Audio Mixer, collapsible 40-slot Runner Roster, built-in `?` hotkey guide, and a standalone executable (`jumplab.exe`) that embeds the entire web UI.
 
 ---
 
 ## Getting Started
 
 ### Running a Portable Release
-Download and unzip the latest release (`tf2-jump-syncview-v0.9.0-win64.zip`) and launch `syncview-server.exe`. It starts a local server on `http://localhost:47200` and opens your browser automatically.
+Download and unzip the latest release (`jumplab-v0.9.0-win64.zip`) and launch `jumplab.exe`. It starts a local server on `http://localhost:47200` and opens your browser automatically.
 
 - **Automatic Steam TF2 Detection:** Scans Steam's `libraryfolders.vdf` to locate `Team Fortress 2/tf` for VPK textures, detailed weapons/models, and TF2 WAV sounds. For a custom install directory, open **Settings → Steam TF2 & FastDL Mirrors** and save your `tf/` path.
 - **Works Without TF2 Installed:** Maps download automatically from configured **FastDL `.bsp.bz2` mirrors** (or drag-and-drop `.bsp` files), audio falls back to **synthesized effects**, and models fall back to **lightweight geometry**.
@@ -91,7 +91,7 @@ Or on Windows PowerShell: `.\scripts\dev.ps1`
 
 **Single-Binary Release Build:**
 ```powershell
-# Builds web UI, runs drone/audio/Rust tests, compiles release exe, and zips dist/tf2-jump-syncview-v0.9.0-win64.zip
+# Builds web UI, runs drone/audio/Rust tests, compiles release exe, and zips dist/jumplab-v0.9.0-win64.zip
 powershell -ExecutionPolicy Bypass -File .\scripts\release.ps1
 ```
 Or manually on any platform:
@@ -194,14 +194,14 @@ Press **`?`** anywhere in the viewer (or click **`?`** in the top bar) to open t
 
 ---
 
-## License & Crediting TF2 Jump SyncView
+## License & Crediting JumpLab
 
-TF2 Jump SyncView is made by **Jadro** (Discord: `Jadro`) and released under the **[MIT License](LICENSE)** — free for personal and commercial use.
+JumpLab is made by **Jadro** (Discord: `Jadro`) and released under the **[MIT License](LICENSE)** — free for personal and commercial use.
 
-If you use TF2 Jump SyncView (especially **Auto Drone** or **Dual POV** renders) in YouTube videos, streams, or jump movies, crediting the app in your description or end credits is warmly appreciated! You can copy a credit line directly from the **Export** modal (**Copy YouTube credit**), or paste:
+If you use JumpLab (especially **Auto Drone** or **Dual POV** renders) in YouTube videos, streams, or jump movies, crediting the app in your description or end credits is warmly appreciated! You can copy a credit line directly from the **Export** modal (**Copy YouTube credit**), or paste:
 
 ```text
-Rendered with TF2 Jump SyncView by Jadro — https://github.com/Jadro20/tf2-jump-syncview-local
+Rendered with JumpLab by Jadro — https://github.com/Jadro20/jumplab
 ```
 
-> **Disclaimer:** TF2 Jump SyncView is a fan-made community tool and is not affiliated with or endorsed by Valve Corporation. *Team Fortress 2* and all related game assets, maps, models, textures, and sounds are the property of Valve Corporation.
+> **Disclaimer:** JumpLab is a fan-made community tool and is not affiliated with or endorsed by Valve Corporation. *Team Fortress 2* and all related game assets, maps, models, textures, and sounds are the property of Valve Corporation.

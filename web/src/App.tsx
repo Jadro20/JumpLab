@@ -643,7 +643,7 @@ export const App: React.FC = () => {
           recorderRef.current.start(
             canvas,
             audioTrack,
-            `syncview-${mapLabel}${resTag}-loop`,
+            `jumplab-${mapLabel}${resTag}-loop`,
             recOpts,
           );
         } else {
@@ -657,7 +657,7 @@ export const App: React.FC = () => {
             endTick: null,
             prevLoopEnabled: loopEnabled,
           };
-          recorderRef.current.start(canvas, audioTrack, `syncview-${mapLabel}${resTag}`, recOpts);
+          recorderRef.current.start(canvas, audioTrack, `jumplab-${mapLabel}${resTag}`, recOpts);
         }
         setIsRecording(true);
         setRecordingSec(0);
@@ -1110,9 +1110,9 @@ export const App: React.FC = () => {
         <div className="flex min-w-0 items-center gap-1.5">
           <div className="flex shrink-0 items-center gap-1.5 font-bold tracking-tight text-zinc-100">
             <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded bg-amber-500 text-[11px] font-black text-zinc-950">
-              SV
+              JL
             </span>
-            <span className="hidden whitespace-nowrap 2xl:inline">TF2 Jump SyncView</span>
+            <span className="hidden whitespace-nowrap 2xl:inline">JumpLab</span>
           </div>
 
           <button

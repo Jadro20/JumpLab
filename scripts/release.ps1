@@ -1,5 +1,5 @@
 #!/usr/bin/env pwsh
-# Builds, tests, and packages TF2 Jump SyncView for Windows x64 release.
+# Builds, tests, and packages JumpLab for Windows x64 release.
 $ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -28,7 +28,7 @@ try {
         }
     }
 
-    Write-Host "Packaging TF2 Jump SyncView v$version (win64)..." -ForegroundColor Yellow
+    Write-Host "Packaging JumpLab v$version (win64)..." -ForegroundColor Yellow
 
     Invoke-CheckedStep "1/6 Building web frontend" {
         npm --prefix web run build
@@ -46,7 +46,7 @@ try {
         cargo test --workspace
     }
 
-    Invoke-CheckedStep "5/6 Building release binary (syncview-server)" {
+    Invoke-CheckedStep "5/6 Building release binary (jumplab)" {
         $prevEncoded = $env:CARGO_ENCODED_RUSTFLAGS
         try {
             $remapFlags = @()
@@ -66,7 +66,7 @@ try {
     Write-Host ""
     Write-Host "==> 6/6 Packaging release archive" -ForegroundColor Cyan
 
-    $exePath = Join-Path $repoRoot "target\release\syncview-server.exe"
+    $exePath = Join-Path $repoRoot "target\release\jumplab.exe"
     $readmePath = Join-Path $repoRoot "README.md"
     $licensePath = Join-Path $repoRoot "LICENSE"
     $changelogPath = Join-Path $repoRoot "CHANGELOG.md"
@@ -82,7 +82,7 @@ try {
         New-Item -ItemType Directory -Path $distDir | Out-Null
     }
 
-    $zipName = "tf2-jump-syncview-v$version-win64.zip"
+    $zipName = "jumplab-v$version-win64.zip"
     $zipPath = Join-Path $distDir $zipName
     if (Test-Path $zipPath) {
         Remove-Item -Path $zipPath -Force

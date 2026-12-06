@@ -55,7 +55,7 @@ export class ClipRecorder {
   private recorder: MediaRecorder | null = null;
   private chunks: Blob[] = [];
   private stream: MediaStream | null = null;
-  private filenameBase = 'syncview-clip';
+  private filenameBase = 'jumplab-clip';
   private fileExtension: 'webm' | 'mp4' = 'webm';
   private startedAt = 0;
   private compositeRafId: number | null = null;
