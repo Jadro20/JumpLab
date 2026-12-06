@@ -15,11 +15,42 @@ Built with **Rust** (`axum`, `tf-demo-parser`, `vbsp`, `rust-embed`) and **TypeS
 
 <br />
 
+[![Download JumpLab for Windows](https://img.shields.io/badge/⬇_Download_JumpLab_v0.9.0_(Windows_x64)-f59e0b?style=for-the-badge)](https://github.com/Jadro20/jumplab/releases/latest)
+
+<br />
+
 ![Shared Race with Auto Drone v3 on jump_odyssey](docs/screenshots/shared-race-drone.png)
 
 *Shared Race with **Auto Drone v3**, 3 concurrent runners (`bunny.`, `Jadro`, `garf`), live movement trails, Shot Cadence HUD, and Source open-sky skybox occlusion on `jump_odyssey`.*
 
 </div>
+
+---
+
+## How to Download & Launch (Windows — No Coding Needed!)
+
+> [!IMPORTANT]
+> **Do not click the green `<> Code → Download ZIP` button** — that only downloads the raw source code. Download the ready-to-run app from the **[Releases page](https://github.com/Jadro20/jumplab/releases/latest)** instead.
+
+1. **Download the app**
+   - Go to **[Releases (Latest)](https://github.com/Jadro20/jumplab/releases/latest)** and under **Assets** click **`jumplab-v0.9.0-win64.zip`**.
+2. **Unzip the folder**
+   - Right-click `jumplab-v0.9.0-win64.zip` → **Extract All...** and pick any folder (for example, your Desktop or Documents).
+   - *(Don't double-click the `.exe` from inside the zip preview window — extract it first!)*
+3. **Launch `jumplab.exe`**
+   - Open the extracted folder and double-click **`jumplab.exe`**.
+   - **If Windows shows *"Windows protected your PC"* (SmartScreen):** click **More info** → **Run anyway**. *(This warning appears on all free unsigned indie apps — the full source code is open right here in this repository.)*
+   - JumpLab will automatically open in your web browser (`http://localhost:47200`).
+   - **Keep the small black terminal window open in the background** while using JumpLab (that's the local engine powering the viewer). When you're finished, simply close that window!
+4. **Watch your first jump run**
+   - Click the orange **Load Runs** button in the top-left corner.
+   - Open the **Tempus** tab to search any map or player (no manual downloads needed!), **or** drag-and-drop any local `.dem` file straight onto the JumpLab window.
+   - Press **`?`** anytime to see all keyboard shortcuts.
+
+### Quick FAQ
+- **Do I need Team Fortress 2 installed?** **No!** If TF2 is installed via Steam, JumpLab automatically finds your `tf/` folder for authentic TF2 textures, weapon models, and rocket sounds. If you don't have TF2 installed, JumpLab still works out of the box using FastDL maps, lightweight models, and synthesized rocket sounds.
+- **TF2 is installed on another drive and wasn't detected?** Click the **Settings** gear icon (top-right) → **Steam TF2 & FastDL Mirrors**, paste your `...\Team Fortress 2\tf` path, and click **Save Server Config**.
+- **Nothing opened in my browser?** Look at the black JumpLab window for the link (usually `http://localhost:47200`) and open it in Chrome, Edge, or Firefox.
 
 ---
 
@@ -66,19 +97,14 @@ Built with **Rust** (`axum`, `tf-demo-parser`, `vbsp`, `rust-embed`) and **TypeS
 
 ---
 
-## Getting Started
+<details>
+<summary><strong>Advanced: Launch Flags &amp; Building From Source (For Developers)</strong></summary>
 
-### Running a Portable Release
-Download and unzip the latest release (`jumplab-v0.9.0-win64.zip`) and launch `jumplab.exe`. It starts a local server on `http://localhost:47200` and opens your browser automatically.
+#### CLI Flags
+- `--port <PORT>` — bind a specific local port (defaults to `47200`, automatically falling back to `47201`–`47220` if busy).
+- `--no-open` — start the local server without automatically opening a browser tab.
 
-- **Automatic Steam TF2 Detection:** Scans Steam's `libraryfolders.vdf` to locate `Team Fortress 2/tf` for VPK textures, detailed weapons/models, and TF2 WAV sounds. For a custom install directory, open **Settings → Steam TF2 & FastDL Mirrors** and save your `tf/` path.
-- **Works Without TF2 Installed:** Maps download automatically from configured **FastDL `.bsp.bz2` mirrors** (or drag-and-drop `.bsp` files), audio falls back to **synthesized effects**, and models fall back to **lightweight geometry**.
-- **Windows SmartScreen:** Because portable builds are unsigned, Windows Defender SmartScreen may prompt on first run — click **More info → Run anyway**.
-- **CLI Flags:** Pass `--port <PORT>` to bind a specific port (defaults to `47200`, auto-trying `47201`–`47220` if busy) or `--no-open` to skip auto-opening the browser. Press `Ctrl+C` in the terminal to stop cleanly.
-
-### Building From Source
-
-**Development (hot reload):**
+#### Development (hot reload)
 ```bash
 # Terminal 1: Local Rust backend on http://localhost:47200
 cargo run -p syncview-server
@@ -89,7 +115,7 @@ npm --prefix web run dev
 ```
 Or on Windows PowerShell: `.\scripts\dev.ps1`
 
-**Single-Binary Release Build:**
+#### Single-Binary Release Build
 ```powershell
 # Builds web UI, runs drone/audio/Rust tests, compiles release exe, and zips dist/jumplab-v0.9.0-win64.zip
 powershell -ExecutionPolicy Bypass -File .\scripts\release.ps1
@@ -99,6 +125,8 @@ Or manually on any platform:
 npm --prefix web run build
 cargo build --release -p syncview-server
 ```
+
+</details>
 
 ---
 

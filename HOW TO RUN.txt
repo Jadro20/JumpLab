@@ -1,0 +1,34 @@
+============================================================
+  JumpLab — How to Launch (Quick Guide)
+  Made by Jadro (Discord: Jadro)
+  https://github.com/Jadro20/jumplab
+============================================================
+
+1. EXTRACT FIRST
+   Make sure you extracted this ZIP folder to a normal folder
+   (like your Desktop or Documents) instead of running from
+   inside the ZIP preview window.
+
+2. DOUBLE-CLICK "jumplab.exe"
+   - If Windows shows "Windows protected your PC" (SmartScreen):
+     Click "More info" -> "Run anyway".
+     (This happens on all free unsigned indie apps.)
+   - Your web browser will open JumpLab automatically!
+   - If it doesn't open on its own, open Chrome/Edge/Firefox
+     and go to:  http://localhost:47200
+
+3. KEEP THE BLACK WINDOW OPEN
+   Leave the small black JumpLab window running in the
+   background while you use the viewer in your browser.
+   When you're done, simply close that window (or press Ctrl+C).
+
+4. LOAD YOUR FIRST RUN
+   - Click the orange "Load Runs" button in the top-left corner.
+   - Browse the "Tempus" tab to pick any map & run, OR drag and
+     drop any local .dem file straight onto the browser window.
+   - Press "?" anytime inside JumpLab to see all shortcuts!
+
+TIP: If TF2 is installed on a custom drive and textures/sounds
+didn't auto-detect, click the Settings gear (top-right) ->
+"Steam TF2 & FastDL Mirrors" and enter your "...\Team Fortress 2\tf"
+folder path.

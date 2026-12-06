@@ -70,6 +70,7 @@ try {
     $readmePath = Join-Path $repoRoot "README.md"
     $licensePath = Join-Path $repoRoot "LICENSE"
     $changelogPath = Join-Path $repoRoot "CHANGELOG.md"
+    $howToRunPath = Join-Path $repoRoot "HOW TO RUN.txt"
 
     foreach ($required in @($exePath, $readmePath, $licensePath)) {
         if (-not (Test-Path $required)) {
@@ -89,6 +90,9 @@ try {
     }
 
     $archiveFiles = @($exePath, $readmePath, $licensePath)
+    if (Test-Path $howToRunPath) {
+        $archiveFiles += $howToRunPath
+    }
     if (Test-Path $changelogPath) {
         $archiveFiles += $changelogPath
     }

@@ -155,6 +155,14 @@ async fn main() -> anyhow::Result<()> {
     };
 
     let app_state = AppState::new(port);
+    let tf2_status = {
+        let cfg = app_state.config.read().await;
+        if cfg.steam_tf2_path.is_some() {
+            "Detected (using local TF2 textures, models & audio)"
+        } else {
+            "Not detected (using FastDL maps & synth audio — set tf/ path in Settings if installed)"
+        }
+    };
 
     let app = Router::new()
         .merge(routes::api_router(app_state))
@@ -163,6 +171,23 @@ async fn main() -> anyhow::Result<()> {
         .layer(TraceLayer::new_for_http());
 
     let url = format!("http://localhost:{port}");
+    println!();
+    println!("============================================================");
+    println!("  JumpLab v{} — TF2 Jump 3D Replay & Drone Studio", env!("CARGO_PKG_VERSION"));
+    println!("  Made by Jadro  |  https://github.com/Jadro20/jumplab");
+    println!("============================================================");
+    println!();
+    println!("  App URL:  {url}");
+    println!("  TF2 VPKs: {tf2_status}");
+    #[cfg(any(not(debug_assertions), feature = "embed-web"))]
+    if !no_open {
+        println!("  Browser:  Opening automatically...");
+    }
+    println!();
+    println!("  TIP: Keep this window open while using JumpLab.");
+    println!("       Close this window (or press Ctrl+C) when you're done.");
+    println!("============================================================");
+    println!();
     info!("JumpLab Local Server listening on {url} (Press Ctrl+C to stop)");
 
     // In release / embedded single-binary mode, automatically open the user's browser!
