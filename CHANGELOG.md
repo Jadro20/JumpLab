@@ -2,6 +2,23 @@
 
 All notable changes to **JumpLab** will be documented in this file.
 
+## [1.0.0] - 2026-12-07
+
+First full **1.0.0** release of **JumpLab** — featuring JumpHUD-inspired Speedo & Heighto telemetry, Demoman input keys, full HUD customization with live viewport dragging, pixel-centered crosshairs, and Cow Mangler / projectile orientation fixes.
+
+### Added
+- **JumpHUD Studio (Full HUD Customization)**:
+  - **Speedo & Heighto (Soldier & Demoman)**: JumpHUD-inspired horizontal speedo (`u/s`) + vertical heighto (`+u` from takeoff) with live peak hold (`PK`), optional `A`/`V` sub-stats, horizontal/vertical bars, switchable primary metric (`H` / `A` / `V`), custom max bar scales, dynamic speed-tier or custom colors, size (`0.60×–1.80×`), and `0–100%` background opacity (including borderless drop-shadow mode).
+  - **Input Keys Visualizer**: Reconstructed `WASD`, `DUCK`, `JUMP`, `M1`, and `M2` keycaps for both Soldier and Demoman, plus a live Demoman stickybomb **Charge %** bar and **8-pip active stickies** indicator. Choose between `Standard Cluster`, `Compact`, and `Inline Strip` layouts, toggle M1/M2 or Demoman charge panels, and pick `Auto (JumpHUD)` or custom active key colors.
+  - **Direct Viewport Dragging (`Drag HUD`) & 4 Presets**: Toggle `Drag HUD` to grab and move Speedo/Heighto and Input Keys directly on the 3D viewport with live `Offset X` / `Offset Y` updates, or pick from 4 presets (`JumpLab Default`, `JumpHUD Classic`, `Minimal Speedo`, `Stream / Coaching`).
+  - **Pixel-Centered Customizable Crosshair**: Choose `Cross`, `Cross + Dot`, `Dot`, `Circle`, or `None` with customizable size, thickness, gap, color, and outline — independently centered to `0.00px` error across `POV + Ghost` and `Dual POV`, with crosshair-anchored Speedo staying centered even while Settings is open.
+- **Demoman Sticky Charge & Detonation Capture**: Demo slicer now reads `m_flChargeBeginTime` on `CTFPipebombLauncher`, captures `PLAYERANIMEVENT_ATTACK_SECONDARY`, and pulses `M2` on sticky detonations (with backward-compatible reconstruction in `RunTrack` for already-cached `.syncrun` demos).
+
+### Fixed
+- **Sideways / Misaligned Rockets Across Map Switches**:
+  - Classified Cow Mangler 5000 (`CTFProjectile_EnergyBall` / `CTFParticleCannon`) as `PROJ_KIND_ROCKET` / `WEAPON_ROCKET_LAUNCHER` and Loose Cannon (`CTFProjectile_Cannonball` / `CTFCannon`) as `PROJ_KIND_PIPE` / `WEAPON_GRENADE_LAUNCHER` in the demo slicer, with automatic upgrade of Soldier `PROJ_KIND_OTHER` entries in already-cached `.syncrun` files.
+  - Fixed `ProjectileRenderer` `PROJ_KIND_OTHER` fallback skipping `lookAt()`, fixed zero-velocity direction gaps on spawn/end boundary ticks and single-sample point-blank rockets, flushed reused projectile entity IDs on `UpdateType::Enter`, and reset pooled projectile quaternions when switching tracks or maps.
+
 ## [0.9.0] - 2026-12-06
 
 First public release candidate of **JumpLab** — a self-contained local 3D Team Fortress 2 jump demo viewer & cinematic drone studio built with Rust + Three.js (WebGL2) + React.

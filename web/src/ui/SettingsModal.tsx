@@ -3,6 +3,8 @@ import { Trash2, X } from 'lucide-react';
 import { DronePreset, DroneVersion } from '../engine/DroneCamera';
 import { AudioSettings } from './AudioSettings';
 import { DroneV3Settings } from './DroneV3Settings';
+import { JumpHudSettingsSection } from './JumpHudSettingsSection';
+import type { JumpHudConfig } from '../engine/JumpHudConfig';
 import { MAX_RUN_SLOTS } from '../engine/MasterClock';
 import { RunMetadata } from '../engine/RunTrack';
 import {
@@ -35,6 +37,8 @@ interface SettingsModalProps {
   viewerSettings: ViewerSettings;
   onChangeViewerSettings: (partial: Partial<ViewerSettings>) => void;
   onResetDefaults?: () => void;
+  hudDragMode?: boolean;
+  onToggleHudDragMode?: (enabled: boolean) => void;
   slotMetas?: (RunMetadata | null)[];
   refSlot?: number;
 }
@@ -56,6 +60,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   viewerSettings,
   onChangeViewerSettings,
   onResetDefaults,
+  hudDragMode = false,
+  onToggleHudDragMode,
   slotMetas = [],
   refSlot = 0,
 }) => {
@@ -681,16 +687,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   Reset
                 </button>
               </div>
-              <label className="flex items-center gap-2 cursor-pointer text-zinc-300">
-                <input
-                  type="checkbox"
-                  checked={viewerSettings.showShotCadenceHud}
-                  onChange={(e) =>
-                    onChangeViewerSettings({ showShotCadenceHud: e.target.checked })
+              <div className="w-full border-t border-zinc-800/70 pt-2">
+                <JumpHudSettingsSection
+                  showSpeedoHeighto={viewerSettings.showSpeedoHeighto}
+                  showInputKeys={viewerSettings.showInputKeys}
+                  showShotCadenceHud={viewerSettings.showShotCadenceHud}
+                  config={viewerSettings.jumpHud}
+                  dragMode={hudDragMode}
+                  onToggleDragMode={(enabled) => onToggleHudDragMode?.(enabled)}
+                  onChangeShowSpeedoHeighto={(enabled) =>
+                    onChangeViewerSettings({ showSpeedoHeighto: enabled })
+                  }
+                  onChangeShowInputKeys={(enabled) =>
+                    onChangeViewerSettings({ showInputKeys: enabled })
+                  }
+                  onChangeShowShotCadenceHud={(enabled) =>
+                    onChangeViewerSettings({ showShotCadenceHud: enabled })
+                  }
+                  onChangeConfig={(patch: Partial<JumpHudConfig>) =>
+                    onChangeViewerSettings({
+                      jumpHud: { ...viewerSettings.jumpHud, ...patch },
+                    })
                   }
                 />
-                Live Shot / Sync Cadence HUD
-              </label>
+              </div>
             </div>
 
             <div className="grid grid-cols-2 gap-3">

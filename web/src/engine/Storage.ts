@@ -1,4 +1,5 @@
 import { readAudioMix } from './ReplayAudio';
+import { sanitizeJumpHudConfig } from './JumpHudConfig';
 import { finishes, sheens, weaponEffects } from '../render/WeaponSurface';
 import { MAX_RUN_SLOTS } from './MasterClock';
 import { readDroneSections, resolveV3Tuning } from './DroneV3';
@@ -221,6 +222,15 @@ export function loadSavedViewerSettings(): Partial<ViewerSettings> {
     if (typeof parsed.nametagCompact === 'boolean') out.nametagCompact = parsed.nametagCompact;
     if (typeof parsed.showShotCadenceHud === 'boolean') {
       out.showShotCadenceHud = parsed.showShotCadenceHud;
+    }
+    if (typeof parsed.showSpeedoHeighto === 'boolean') {
+      out.showSpeedoHeighto = parsed.showSpeedoHeighto;
+    }
+    if (typeof parsed.showInputKeys === 'boolean') {
+      out.showInputKeys = parsed.showInputKeys;
+    }
+    if (parsed.jumpHud && typeof parsed.jumpHud === 'object') {
+      out.jumpHud = sanitizeJumpHudConfig(parsed.jumpHud);
     }
     if (Array.isArray(parsed.slotColors) && parsed.slotColors.length > 0) {
       const valid = parsed.slotColors.filter(

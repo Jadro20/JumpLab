@@ -1,8 +1,9 @@
 use crate::format::{
     ProjectileSample, ProjectileTrack, RunMetadata, SyncRun, WearableInfo, FLAG_ALIVE,
-    FLAG_ATTACKING, FLAG_DUCKING, FLAG_IN_WATER, FLAG_JUMPING, FLAG_ON_GROUND, PROJ_KIND_OTHER,
-    PROJ_KIND_PIPE, PROJ_KIND_ROCKET, PROJ_KIND_STICKY, WEAPON_GRENADE_LAUNCHER, WEAPON_MELEE,
-    WEAPON_ORIGINAL, WEAPON_ROCKET_LAUNCHER, WEAPON_SHOTGUN, WEAPON_STICKYBOMB, WEAPON_UNKNOWN,
+    FLAG_ATTACKING, FLAG_DUCKING, FLAG_IN_WATER, FLAG_JUMPING, FLAG_ON_GROUND,
+    FLAG_SECONDARY_ATTACK, PROJ_KIND_OTHER, PROJ_KIND_PIPE, PROJ_KIND_ROCKET, PROJ_KIND_STICKY,
+    WEAPON_GRENADE_LAUNCHER, WEAPON_MELEE, WEAPON_ORIGINAL, WEAPON_ROCKET_LAUNCHER,
+    WEAPON_SHOTGUN, WEAPON_STICKYBOMB, WEAPON_UNKNOWN,
 };
 use anyhow::{anyhow, Context, Result};
 use bitbuffer::BitRead;
@@ -153,6 +154,42 @@ fn normalize_yaw(y: f32) -> f32 {
     yaw
 }
 
+/// Marks `flag` across `[event_tick, event_tick + duration_ticks]` on sorted `ticks`.
+/// Falls back to the nearest sample within `duration_ticks` if no sample falls inside the window.
+fn mark_flag_pulse_forward(
+    ticks: &[i32],
+    flags: &mut [u32],
+    event_tick: i32,
+    duration_ticks: i32,
+    flag: u32,
+) {
+    if ticks.is_empty() || flags.len() < ticks.len() {
+        return;
+    }
+    let idx = ticks.binary_search(&event_tick).unwrap_or_else(|i| i);
+    let mut marked = false;
+    let mut k = idx.saturating_sub(1);
+    while k < ticks.len() && ticks[k] <= event_tick + duration_ticks {
+        if ticks[k] >= event_tick {
+            flags[k] |= flag;
+            marked = true;
+        }
+        k += 1;
+    }
+    if !marked {
+        let nearest = if idx >= ticks.len() {
+            ticks.len() - 1
+        } else if idx > 0 && (ticks[idx] - event_tick).abs() > (event_tick - ticks[idx - 1]).abs() {
+            idx - 1
+        } else {
+            idx
+        };
+        if (ticks[nearest] - event_tick).abs() <= duration_ticks {
+            flags[nearest] |= flag;
+        }
+    }
+}
+
 #[derive(Debug, Default, Clone)]
 struct LivePlayer {
     entity_id: u32,
@@ -232,6 +269,7 @@ struct LiveWeapon {
     clip1: u16,
     item_def_index: i32,
     next_primary_attack: f32,
+    charge_begin_time: f32,
 }
 
 impl LiveWeapon {
@@ -240,11 +278,11 @@ impl LiveWeapon {
             return WEAPON_ORIGINAL;
         }
         let n = self.class_name.as_str();
-        if n.contains("RocketLauncher") {
+        if n.contains("RocketLauncher") || n.contains("ParticleCannon") {
             WEAPON_ROCKET_LAUNCHER
         } else if n.contains("PipebombLauncher") {
             WEAPON_STICKYBOMB
-        } else if n.contains("GrenadeLauncher") {
+        } else if n.contains("GrenadeLauncher") || n == "CTFCannon" {
             WEAPON_GRENADE_LAUNCHER
         } else if n.contains("Shotgun") {
             WEAPON_SHOTGUN
@@ -253,6 +291,19 @@ impl LiveWeapon {
         } else {
             WEAPON_UNKNOWN
         }
+    }
+}
+
+fn classify_projectile_class(class_name: &str) -> u32 {
+    if class_name.contains("Rocket") || class_name.contains("EnergyBall") {
+        PROJ_KIND_ROCKET
+    } else if class_name.contains("Pipebomb")
+        || class_name.contains("Grenade")
+        || class_name.contains("Cannonball")
+    {
+        PROJ_KIND_PIPE
+    } else {
+        PROJ_KIND_OTHER
     }
 }
 
@@ -468,6 +519,7 @@ struct RunSlicerHandler {
     active_projectiles: HashMap<u32, LiveProjectile>,
     finished_projectiles: Vec<ProjectileTrack>,
     recorded_attacks: Vec<(i32, u32)>,
+    recorded_secondary_attacks: Vec<(i32, u32)>,
     recorded_decals: Vec<(i32, [f32; 3])>,
     last_weapon_clip: Option<u16>,
     last_next_attack: f32,
@@ -525,6 +577,7 @@ impl RunSlicerHandler {
             active_projectiles: HashMap::new(),
             finished_projectiles: Vec::new(),
             recorded_attacks: Vec::new(),
+            recorded_secondary_attacks: Vec::new(),
             recorded_decals: Vec::new(),
             last_weapon_clip: None,
             last_next_attack: 0.0,
@@ -743,6 +796,12 @@ impl RunSlicerHandler {
             SendPropIdentifier::new("DT_LocalActiveWeaponData", "m_flNextPrimaryAttack");
         const ITEM_DEF: SendPropIdentifier =
             SendPropIdentifier::new("DT_ScriptCreatedItem", "m_iItemDefinitionIndex");
+        const CHARGE_BEGIN_PIPE: SendPropIdentifier =
+            SendPropIdentifier::new("DT_TFPipebombLauncher", "m_flChargeBeginTime");
+        const CHARGE_BEGIN_LOCAL: SendPropIdentifier =
+            SendPropIdentifier::new("DT_PipebombLauncherLocalData", "m_flChargeBeginTime");
+        const CHARGE_BEGIN_CLS: SendPropIdentifier =
+            SendPropIdentifier::new("CTFPipebombLauncher", "m_flChargeBeginTime");
 
         let ent_id = u32::from(entity.entity_index);
         if entity.update_type == UpdateType::Delete {
@@ -781,7 +840,20 @@ impl RunSlicerHandler {
                         wep.item_def_index = id as i32;
                     }
                 }
-                _ => {}
+                CHARGE_BEGIN_PIPE | CHARGE_BEGIN_LOCAL | CHARGE_BEGIN_CLS => {
+                    if let Ok(t) = f32::try_from(&prop.value) {
+                        wep.charge_begin_time = t;
+                    }
+                }
+                _ => {
+                    if let Some((_, pname)) = prop.identifier.names() {
+                        if pname.as_str() == "m_flChargeBeginTime" {
+                            if let Ok(t) = f32::try_from(&prop.value) {
+                                wep.charge_begin_time = t;
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -909,14 +981,13 @@ impl RunSlicerHandler {
             self.finish_projectile(ent_id, true);
             return;
         }
+        // If an entity index is reused for a newly spawned projectile without an explicit Delete,
+        // flush the previous projectile first so the two trajectories never merge into a teleport jump.
+        if entity.update_type == UpdateType::Enter && self.active_projectiles.contains_key(&ent_id) {
+            self.finish_projectile(ent_id, true);
+        }
 
-        let default_kind = if class_name.contains("Rocket") {
-            PROJ_KIND_ROCKET
-        } else if class_name.contains("Pipebomb") || class_name.contains("Grenade") {
-            PROJ_KIND_PIPE
-        } else {
-            PROJ_KIND_OTHER
-        };
+        let default_kind = classify_projectile_class(class_name);
 
         let tick = self.current_tick;
         let proj = self
@@ -1103,6 +1174,9 @@ impl RunSlicerHandler {
                 if wep.next_primary_attack > self.last_next_attack + 0.001 {
                     attacking = true;
                     self.last_next_attack = wep.next_primary_attack;
+                }
+                if weapon_id == WEAPON_STICKYBOMB && wep.charge_begin_time > 0.0 {
+                    attacking = true;
                 }
                 self.last_weapon_clip = Some(wep.clip1);
             }
@@ -1331,7 +1405,15 @@ impl MessageHandler for RunSlicerHandler {
                         {
                             self.handle_projectile_ent(entity, s, parser_state);
                         }
-                        s if s.starts_with("CTF") && (s.contains("Launcher") || s.contains("Shotgun") || s.contains("Shovel") || s.contains("Bottle") || s.contains("Weapon") || s.contains("Sword")) => {
+                        s if s.starts_with("CTF")
+                            && (s.contains("Launcher")
+                                || s.contains("Cannon")
+                                || s.contains("Shotgun")
+                                || s.contains("Shovel")
+                                || s.contains("Bottle")
+                                || s.contains("Weapon")
+                                || s.contains("Sword")) =>
+                        {
                             self.handle_weapon_ent(entity, s, parser_state);
                         }
                         s if s.starts_with("CTFWearable") => {
@@ -1395,9 +1477,13 @@ impl MessageHandler for RunSlicerHandler {
                                 }
                             }
                         }
-                        // PLAYERANIMEVENT_ATTACK_PRIMARY == 0
-                        if anim_event == 0 && anim_player != 0 && anim_player != 0x7FF {
-                            self.recorded_attacks.push((tick_i32, anim_player));
+                        // PLAYERANIMEVENT_ATTACK_PRIMARY == 0, PLAYERANIMEVENT_ATTACK_SECONDARY == 1
+                        if anim_player != 0 && anim_player != 0x7FF {
+                            if anim_event == 0 {
+                                self.recorded_attacks.push((tick_i32, anim_player));
+                            } else if anim_event == 1 {
+                                self.recorded_secondary_attacks.push((tick_i32, anim_player));
+                            }
                         }
                     } else if cls_str == "CTEWorldDecal" {
                         for prop in &ev.props {
@@ -1534,7 +1620,7 @@ impl MessageHandler for RunSlicerHandler {
                     WEAPON_GRENADE_LAUNCHER => PROJ_KIND_PIPE,
                     WEAPON_STICKYBOMB => PROJ_KIND_STICKY,
                     _ => {
-                        if player_class == "demo" {
+                        if player_class == "demoman" || player_class == "demo" {
                             PROJ_KIND_STICKY
                         } else {
                             PROJ_KIND_ROCKET
@@ -1611,6 +1697,19 @@ impl MessageHandler for RunSlicerHandler {
                 synth_seq += 1;
             }
             self.finished_projectiles.sort_by_key(|p| p.spawn_tick);
+
+            // Mark FLAG_SECONDARY_ATTACK on PLAYERANIMEVENT_ATTACK_SECONDARY (m_iEvent == 1) ticks
+            for &(sec_tick, pid) in &self.recorded_secondary_attacks {
+                if pid == target_id && sec_tick >= start_tick && sec_tick <= end_tick {
+                    mark_flag_pulse_forward(
+                        &self.ticks,
+                        &mut self.flags,
+                        sec_tick,
+                        6,
+                        FLAG_SECONDARY_ATTACK,
+                    );
+                }
+            }
         }
 
         // Post-pass 1: On STV demos (or when velocity stayed zero), derive smooth central-difference velocity
@@ -1662,7 +1761,8 @@ impl MessageHandler for RunSlicerHandler {
             }
         }
 
-        // Post-pass 2: Mark FLAG_ATTACKING around every spawned projectile tick so STV SHOT/recoil works
+        // Post-pass 2: Mark FLAG_ATTACKING around every spawned projectile tick so STV SHOT/recoil works,
+        // and mark FLAG_SECONDARY_ATTACK for ~6 ticks (~90ms) at every sticky detonation tick.
         for proj in &self.finished_projectiles {
             let s_tick = proj.spawn_tick;
             let idx = self.ticks.binary_search(&s_tick).unwrap_or_else(|i| i);
@@ -1672,6 +1772,16 @@ impl MessageHandler for RunSlicerHandler {
                 if (self.ticks[k] - s_tick).abs() <= 6 {
                     self.flags[k] |= FLAG_ATTACKING;
                 }
+            }
+
+            if proj.kind == PROJ_KIND_STICKY && proj.detonation_pos.is_some() {
+                mark_flag_pulse_forward(
+                    &self.ticks,
+                    &mut self.flags,
+                    proj.end_tick,
+                    6,
+                    FLAG_SECONDARY_ATTACK,
+                );
             }
         }
 
@@ -1829,5 +1939,52 @@ mod tests {
         assert!((normalize_pitch(271.0) - (-89.0)).abs() < 1e-4);
         assert!((normalize_pitch(350.0) - (-10.0)).abs() < 1e-4);
         assert!((normalize_pitch(45.0) - 45.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn secondary_attack_pulse_marks_detonation_window() {
+        // Simulated 20Hz STV snapshot ticks (~3 ticks apart)
+        let ticks = vec![100, 103, 106, 109, 112, 115];
+        let mut flags = vec![FLAG_ALIVE; ticks.len()];
+
+        mark_flag_pulse_forward(&ticks, &mut flags, 105, 6, FLAG_SECONDARY_ATTACK);
+
+        assert_eq!(flags[0] & FLAG_SECONDARY_ATTACK, 0);
+        assert_eq!(flags[1] & FLAG_SECONDARY_ATTACK, 0);
+        assert_ne!(flags[2] & FLAG_SECONDARY_ATTACK, 0); // tick 106 in [105..=111]
+        assert_ne!(flags[3] & FLAG_SECONDARY_ATTACK, 0); // tick 109 in [105..=111]
+        assert_eq!(flags[4] & FLAG_SECONDARY_ATTACK, 0); // tick 112 outside
+        assert_eq!(flags[5] & FLAG_SECONDARY_ATTACK, 0);
+    }
+
+    #[test]
+    fn sticky_launcher_charge_sets_weapon_kind_and_charge_time() {
+        let mut wep = LiveWeapon {
+            class_name: "CTFPipebombLauncher".to_string(),
+            charge_begin_time: 12.5,
+            ..Default::default()
+        };
+        assert_eq!(wep.weapon_kind_id(), WEAPON_STICKYBOMB);
+        assert!(wep.charge_begin_time > 0.0);
+        wep.charge_begin_time = 0.0;
+        assert_eq!(wep.charge_begin_time, 0.0);
+    }
+
+    #[test]
+    fn cow_mangler_and_loose_cannon_classification() {
+        let cow_mangler = LiveWeapon {
+            class_name: "CTFParticleCannon".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(cow_mangler.weapon_kind_id(), WEAPON_ROCKET_LAUNCHER);
+        assert_eq!(classify_projectile_class("CTFProjectile_EnergyBall"), PROJ_KIND_ROCKET);
+        assert_eq!(classify_projectile_class("CTFProjectile_Rocket"), PROJ_KIND_ROCKET);
+
+        let loose_cannon = LiveWeapon {
+            class_name: "CTFCannon".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(loose_cannon.weapon_kind_id(), WEAPON_GRENADE_LAUNCHER);
+        assert_eq!(classify_projectile_class("CTFProjectile_Cannonball"), PROJ_KIND_PIPE);
     }
 }

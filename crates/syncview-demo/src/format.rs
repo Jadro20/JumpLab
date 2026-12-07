@@ -478,4 +478,74 @@ mod tests {
         assert_eq!(decoded.projectiles.len(), 1);
         assert_eq!(decoded.projectiles[0].detonation_pos, Some([12.0, 2.0, 32.0]));
     }
+
+    #[test]
+    fn roundtrip_secondary_attack_and_sticky_flags() {
+        let run = SyncRun {
+            metadata: RunMetadata {
+                run_id: "demo-sticky-test".into(),
+                source: "local".into(),
+                record_id: None,
+                demo_id: None,
+                player_name: "DemoJumper".into(),
+                steam_id: "STEAM_0:0:999".into(),
+                player_class: "demoman".into(),
+                map_name: "jump_demo".into(),
+                zone_type: "map".into(),
+                zone_index: 1,
+                tick_rate: 66.666664,
+                start_tick: 200,
+                end_tick: 206,
+                run_start_tick: 200,
+                run_end_tick: 206,
+                duration_seconds: 0.09,
+                is_pov_demo: false,
+                tick_count: 3,
+                projectile_count: 1,
+                body_mask: 0,
+                cosmetics: Vec::new(),
+                cosmetics_extracted: true,
+                shots_extracted: true,
+                unusuals_extracted: true,
+            },
+            ticks: vec![200, 203, 206],
+            origin_x: vec![0.0, 20.0, 40.0],
+            origin_y: vec![0.0, 0.0, 0.0],
+            origin_z: vec![64.0, 80.0, 120.0],
+            eye_pitch: vec![40.0, 30.0, 10.0],
+            eye_yaw: vec![0.0, 5.0, 10.0],
+            vel_x: vec![200.0, 400.0, 600.0],
+            vel_y: vec![0.0, 10.0, 20.0],
+            vel_z: vec![0.0, 300.0, 260.0],
+            view_offset_z: vec![68.0, 45.0, 45.0],
+            flags: vec![
+                FLAG_ALIVE | FLAG_ON_GROUND | FLAG_ATTACKING,
+                FLAG_ALIVE | FLAG_DUCKING | FLAG_SECONDARY_ATTACK,
+                FLAG_ALIVE | FLAG_SECONDARY_ATTACK,
+            ],
+            health: vec![175, 175, 175],
+            ammo_clip: vec![8, 7, 7],
+            active_weapon_id: vec![WEAPON_STICKYBOMB; 3],
+            projectiles: vec![ProjectileTrack {
+                entity_id: 99,
+                kind: PROJ_KIND_STICKY,
+                spawn_tick: 200,
+                end_tick: 203,
+                detonation_pos: Some([10.0, 0.0, 64.0]),
+                samples: vec![
+                    ProjectileSample { tick: 200, x: 0.0, y: 0.0, z: 64.0 },
+                    ProjectileSample { tick: 203, x: 10.0, y: 0.0, z: 64.0 },
+                ],
+            }],
+        };
+
+        let bytes = encode_syncrun(&run).unwrap();
+        let decoded = decode_syncrun(&bytes).unwrap();
+        assert_eq!(decoded.flags[0] & FLAG_ATTACKING, FLAG_ATTACKING);
+        assert_eq!(decoded.flags[0] & FLAG_SECONDARY_ATTACK, 0);
+        assert_eq!(decoded.flags[1] & FLAG_SECONDARY_ATTACK, FLAG_SECONDARY_ATTACK);
+        assert_eq!(decoded.flags[2] & FLAG_SECONDARY_ATTACK, FLAG_SECONDARY_ATTACK);
+        assert_eq!(decoded.projectiles[0].kind, PROJ_KIND_STICKY);
+        assert_eq!(decoded.projectiles[0].detonation_pos, Some([10.0, 0.0, 64.0]));
+    }
 }

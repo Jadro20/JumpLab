@@ -1,15 +1,17 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { Crown } from 'lucide-react';
+import { DEFAULT_JUMP_HUD_CONFIG, type JumpHudConfig } from '../engine/JumpHudConfig';
 import {
-  FLAG_ATTACKING,
-  FLAG_DUCKING,
   FLAG_IN_WATER,
   FLAG_ON_GROUND,
   RunMetadata,
   SampledPlayerState,
 } from '../engine/RunTrack';
+import type { SampledTelemetry } from '../engine/JumpTelemetry';
 import { DualLayout, ViewMode } from '../modes/DualPovRenderer';
 import { SLOT_CSS_HEX } from '../render/GhostPlayer';
+import { JumpInputKeys } from './JumpInputKeys';
+import { SpeedoHeighto } from './SpeedoHeighto';
 
 interface JumpHudProps {
   viewMode: ViewMode;
@@ -19,6 +21,10 @@ interface JumpHudProps {
   slotMetas: (RunMetadata | null)[];
   slotColors: string[];
   states: SampledPlayerState[];
+  telemetry?: SampledTelemetry[];
+  showSpeedoHeighto?: boolean;
+  showInputKeys?: boolean;
+  jumpHud?: JumpHudConfig;
   relativeTick: number;
   offsets: number[];
   tickRate: number;
@@ -34,14 +40,194 @@ export function formatRunTime(seconds: number): string {
   return `${sign}${mins}:${secs < 10 ? '0' : ''}${secs.toFixed(2)}`;
 }
 
-const CrosshairReticle: React.FC<{ opacityClass?: string }> = ({ opacityClass = 'opacity-80' }) => (
-  <div className={`relative h-4 w-4 ${opacityClass}`}>
-    <div className="absolute left-1/2 top-0 h-1.5 w-[1.5px] -translate-x-1/2 bg-white shadow" />
-    <div className="absolute bottom-0 left-1/2 h-1.5 w-[1.5px] -translate-x-1/2 bg-white shadow" />
-    <div className="absolute left-0 top-1/2 h-[1.5px] w-1.5 -translate-y-1/2 bg-white shadow" />
-    <div className="absolute right-0 top-1/2 h-[1.5px] w-1.5 -translate-y-1/2 bg-white shadow" />
-  </div>
-);
+export interface HudDragBoxProps {
+  dragMode: boolean;
+  label: string;
+  offsetX: number;
+  offsetY: number;
+  onDragOffset: (nextX: number, nextY: number) => void;
+  className?: string;
+  style?: React.CSSProperties;
+  children: React.ReactNode;
+}
+
+/**
+ * Wraps a HUD widget so it becomes directly draggable on the viewport whenever
+ * "Drag HUD" mode is toggled on in Settings. Zero pointer interference when off.
+ */
+export const HudDragBox: React.FC<HudDragBoxProps> = ({
+  dragMode,
+  label,
+  offsetX,
+  offsetY,
+  onDragOffset,
+  className = '',
+  style,
+  children,
+}) => {
+  const dragRef = useRef<{
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+  } | null>(null);
+
+  if (!dragMode) {
+    return (
+      <div className={`pointer-events-none ${className}`} style={style}>
+        {children}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      style={{ ...style, pointerEvents: 'auto' }}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        e.stopPropagation();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        dragRef.current = {
+          startX: e.clientX,
+          startY: e.clientY,
+          origX: offsetX,
+          origY: offsetY,
+        };
+      }}
+      onPointerMove={(e) => {
+        const d = dragRef.current;
+        if (!d) return;
+        e.stopPropagation();
+        const nextX = Math.max(-600, Math.min(600, Math.round(d.origX + (e.clientX - d.startX))));
+        const nextY = Math.max(-400, Math.min(400, Math.round(d.origY + (e.clientY - d.startY))));
+        onDragOffset(nextX, nextY);
+      }}
+      onPointerUp={(e) => {
+        if (!dragRef.current) return;
+        e.stopPropagation();
+        dragRef.current = null;
+      }}
+      onPointerCancel={() => {
+        dragRef.current = null;
+      }}
+      className={`pointer-events-auto cursor-grab select-none rounded-lg ring-1 ring-dashed ring-amber-400/80 active:cursor-grabbing ${className}`}
+      title={`Drag to reposition ${label}`}
+    >
+      <div className="relative">
+        <span className="pointer-events-none absolute -top-4 left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-amber-500 px-1.5 py-[1px] font-mono text-[8px] font-bold uppercase text-zinc-950 shadow">
+          Drag {label}
+        </span>
+        {children}
+      </div>
+    </div>
+  );
+};
+
+/**
+ * Pixel-perfect symmetric crosshair centered at exact SVG midpoint.
+ * Supports JumpHUD styles (cross, cross-dot, dot, circle, none), size, thickness, gap, color & outline.
+ */
+const CrosshairReticle: React.FC<{
+  opacityClass?: string;
+  positionClass?: string;
+  config?: JumpHudConfig;
+}> = ({
+  opacityClass = 'opacity-90',
+  positionClass = 'left-1/2 top-1/2',
+  config = DEFAULT_JUMP_HUD_CONFIG,
+}) => {
+  if (config.crosshairStyle === 'none') return null;
+
+  const thickness = Math.max(1, Math.min(4, Math.round(config.crosshairThickness)));
+  const rawSize = Math.max(7, Math.min(35, Math.round(config.crosshairSize)));
+  const size = rawSize % 2 === thickness % 2 ? rawSize : rawSize + 1;
+  const viewSize = size + 4;
+  const c = viewSize / 2;
+  const halfT = thickness / 2;
+  const gap = Math.max(0, Math.min(10, Math.round(config.crosshairGap)));
+  const armLen = Math.max(2, Math.floor((size - thickness) / 2) - gap);
+  const color = config.crosshairColor || '#ffffff';
+  const outline = config.crosshairOutline;
+
+  const showCross = config.crosshairStyle === 'cross' || config.crosshairStyle === 'cross-dot';
+  const showDot =
+    config.crosshairStyle === 'dot' ||
+    config.crosshairStyle === 'cross-dot' ||
+    config.crosshairStyle === 'circle';
+  const showCircle = config.crosshairStyle === 'circle';
+  const dotSize = Math.max(2, thickness + (config.crosshairStyle === 'dot' ? 2 : 1));
+  const circleR = Math.max(3, Math.floor(size / 2) - 1);
+
+  return (
+    <div
+      data-crosshair-reticle="true"
+      className={`pointer-events-none absolute ${positionClass} -translate-x-1/2 -translate-y-1/2 ${opacityClass}`}
+    >
+      <svg
+        width={viewSize}
+        height={viewSize}
+        viewBox={`0 0 ${viewSize} ${viewSize}`}
+        fill="none"
+        aria-hidden="true"
+        shapeRendering={showCircle ? 'geometricPrecision' : 'crispEdges'}
+        className="block"
+      >
+        {showCircle && (
+          <>
+            {outline && (
+              <circle
+                cx={c}
+                cy={c}
+                r={circleR}
+                stroke="rgba(0,0,0,0.75)"
+                strokeWidth={thickness + 2}
+              />
+            )}
+            <circle cx={c} cy={c} r={circleR} stroke={color} strokeWidth={thickness} />
+          </>
+        )}
+
+        {showCross && armLen > 0 && (
+          <>
+            {outline && (
+              <>
+                <rect x={c - halfT - 1} y={c - halfT - gap - armLen - 1} width={thickness + 2} height={armLen + 2} fill="rgba(0,0,0,0.75)" />
+                <rect x={c - halfT - 1} y={c + halfT + gap - 1} width={thickness + 2} height={armLen + 2} fill="rgba(0,0,0,0.75)" />
+                <rect x={c - halfT - gap - armLen - 1} y={c - halfT - 1} width={armLen + 2} height={thickness + 2} fill="rgba(0,0,0,0.75)" />
+                <rect x={c + halfT + gap - 1} y={c - halfT - 1} width={armLen + 2} height={thickness + 2} fill="rgba(0,0,0,0.75)" />
+              </>
+            )}
+            <rect x={c - halfT} y={c - halfT - gap - armLen} width={thickness} height={armLen} fill={color} />
+            <rect x={c - halfT} y={c + halfT + gap} width={thickness} height={armLen} fill={color} />
+            <rect x={c - halfT - gap - armLen} y={c - halfT} width={armLen} height={thickness} fill={color} />
+            <rect x={c + halfT + gap} y={c - halfT} width={armLen} height={thickness} fill={color} />
+          </>
+        )}
+
+        {showDot && (
+          <>
+            {outline && (
+              <rect
+                x={c - dotSize / 2 - 1}
+                y={c - dotSize / 2 - 1}
+                width={dotSize + 2}
+                height={dotSize + 2}
+                fill="rgba(0,0,0,0.75)"
+              />
+            )}
+            <rect
+              x={c - dotSize / 2}
+              y={c - dotSize / 2}
+              width={dotSize}
+              height={dotSize}
+              fill={color}
+            />
+          </>
+        )}
+      </svg>
+    </div>
+  );
+};
 
 interface JumpCrosshairOverlayProps {
   viewMode: ViewMode;
@@ -49,11 +235,13 @@ interface JumpCrosshairOverlayProps {
   povSlot: number;
   slotMetas: (RunMetadata | null)[];
   states: SampledPlayerState[];
+  jumpHud?: JumpHudConfig;
 }
 
 /**
  * Canvas-aligned reticles & split divider (always aligned with the full-bleed WebGL canvas,
- * strictly below HUD overlays at z-10).
+ * strictly below HUD overlays at z-10). Crosshairs are anchored independently at exact
+ * viewport/pane optical centers and never shifted by speedo or HUD elements.
  */
 export const JumpCrosshairOverlay: React.FC<JumpCrosshairOverlayProps> = ({
   viewMode,
@@ -61,6 +249,7 @@ export const JumpCrosshairOverlay: React.FC<JumpCrosshairOverlayProps> = ({
   povSlot,
   slotMetas,
   states,
+  jumpHud = DEFAULT_JUMP_HUD_CONFIG,
 }) => {
   if (viewMode === 'shared-world') return null;
 
@@ -75,22 +264,10 @@ export const JumpCrosshairOverlay: React.FC<JumpCrosshairOverlayProps> = ({
     }
     const activeState = states[activeIdx] ?? states[0];
     if (!activeState) return null;
-    const hSpeed = Math.round(activeState.horizontalSpeed);
-    const aSpeed = Math.round(activeState.absSpeed);
-    const vSpeed = Math.round(activeState.verticalSpeed);
 
     return (
-      <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center">
-        <CrosshairReticle opacityClass="opacity-85" />
-        <div
-          data-hud-panel="pov-speed"
-          className="mt-2 rounded bg-zinc-950/75 px-2 py-0.5 font-mono text-xs font-bold text-zinc-100 backdrop-blur-sm tabular-nums"
-        >
-          {hSpeed} u/s
-        </div>
-        <div className="mt-0.5 font-mono text-[10px] text-zinc-300 drop-shadow tabular-nums">
-          A {aSpeed} · V {vSpeed >= 0 ? `+${vSpeed}` : vSpeed}
-        </div>
+      <div className="pointer-events-none absolute inset-0 z-10">
+        <CrosshairReticle opacityClass="opacity-95" positionClass="left-1/2 top-1/2" config={jumpHud} />
       </div>
     );
   }
@@ -100,8 +277,8 @@ export const JumpCrosshairOverlay: React.FC<JumpCrosshairOverlayProps> = ({
 
   if (showSingleA || showSingleB) {
     return (
-      <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
-        <CrosshairReticle />
+      <div className="pointer-events-none absolute inset-0 z-10">
+        <CrosshairReticle positionClass="left-1/2 top-1/2" config={jumpHud} />
       </div>
     );
   }
@@ -113,22 +290,14 @@ export const JumpCrosshairOverlay: React.FC<JumpCrosshairOverlayProps> = ({
       {isStacked ? (
         <>
           <div className="absolute inset-x-0 top-1/2 h-[2px] -translate-y-1/2 bg-zinc-800" />
-          <div className="absolute inset-x-0 top-0 bottom-1/2 flex items-center justify-center">
-            <CrosshairReticle />
-          </div>
-          <div className="absolute inset-x-0 top-1/2 bottom-0 flex items-center justify-center">
-            <CrosshairReticle />
-          </div>
+          <CrosshairReticle positionClass="left-1/2 top-1/4" config={jumpHud} />
+          <CrosshairReticle positionClass="left-1/2 top-3/4" config={jumpHud} />
         </>
       ) : (
         <>
           <div className="absolute inset-y-0 left-1/2 w-[2px] -translate-x-1/2 bg-zinc-800" />
-          <div className="absolute inset-y-0 left-0 right-1/2 flex items-center justify-center">
-            <CrosshairReticle />
-          </div>
-          <div className="absolute inset-y-0 left-1/2 right-0 flex items-center justify-center">
-            <CrosshairReticle />
-          </div>
+          <CrosshairReticle positionClass="left-1/4 top-1/2" config={jumpHud} />
+          <CrosshairReticle positionClass="left-3/4 top-1/2" config={jumpHud} />
         </>
       )}
     </div>
@@ -172,6 +341,10 @@ interface PaneHudProps {
   meta: RunMetadata | null;
   state: SampledPlayerState;
   otherState: SampledPlayerState;
+  telemetry?: SampledTelemetry;
+  showSpeedoHeighto: boolean;
+  showInputKeys: boolean;
+  jumpHud: JumpHudConfig;
   runTimeSec: number;
   accentHex: string;
   isRef: boolean;
@@ -186,6 +359,10 @@ const PaneHud: React.FC<PaneHudProps> = ({
   meta,
   state,
   otherState,
+  telemetry,
+  showSpeedoHeighto,
+  showInputKeys,
+  jumpHud,
   runTimeSec,
   accentHex,
   isRef,
@@ -197,14 +374,20 @@ const PaneHud: React.FC<PaneHudProps> = ({
   if (!meta) return null;
 
   const onGround = (state.flags & FLAG_ON_GROUND) !== 0;
-  const ducking = (state.flags & FLAG_DUCKING) !== 0;
   const inWater = (state.flags & FLAG_IN_WATER) !== 0;
-  const attacking = (state.flags & FLAG_ATTACKING) !== 0;
 
-  const hSpeed = Math.round(state.horizontalSpeed);
-  const aSpeed = Math.round(state.absSpeed);
-  const vSpeed = Math.round(state.verticalSpeed);
   const hDelta = otherState.valid ? Math.round(state.horizontalSpeed - otherState.horizontalSpeed) : null;
+  const fallbackSpeedo = {
+    hSpeed: state.horizontalSpeed,
+    vSpeed: state.verticalSpeed,
+    absSpeed: state.absSpeed,
+    takeoffZ: state.originZ,
+    heightDelta: 0,
+    peakHeightDelta: 0,
+    peakHSpeed: state.horizontalSpeed,
+    airborne: !onGround,
+  };
+  const activeSpeedo = telemetry?.valid ? telemetry.speedo : fallbackSpeedo;
 
   return (
     <div className={`pointer-events-none absolute ${positionClass} flex flex-col justify-between overflow-hidden p-2.5`}>
@@ -273,69 +456,58 @@ const PaneHud: React.FC<PaneHudProps> = ({
         {shotCadenceNode && <div className="flex justify-start min-w-0">{shotCadenceNode}</div>}
 
         <div className="flex items-end justify-between gap-2 min-w-0">
-          {/* State flags */}
-          <div data-hud-panel={`pane-${slot}-flags`} className="flex flex-wrap items-center gap-1">
-            <span
-              className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
-                onGround
-                  ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-500/40'
-                  : 'bg-zinc-900/75 text-zinc-500 border border-zinc-800'
-              }`}
-            >
-              {onGround ? 'GND' : 'AIR'}
-            </span>
-            <span
-              className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
-                ducking
-                  ? 'bg-amber-500/25 text-amber-300 border border-amber-500/40'
-                  : 'bg-zinc-900/75 text-zinc-500 border border-zinc-800'
-              }`}
-            >
-              DUCK
-            </span>
-            {inWater && (
-              <span className="rounded border border-sky-500/40 bg-sky-500/25 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-sky-300">
-                WTR
-              </span>
-            )}
-            <span
-              className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
-                attacking
-                  ? 'bg-rose-500/35 text-rose-200 border border-rose-400/60'
-                  : 'bg-zinc-900/75 text-zinc-500 border border-zinc-800'
-              }`}
-            >
-              M1
-            </span>
-          </div>
-
-          {/* Center Speedometer */}
-          <div
-            data-hud-panel={`pane-${slot}-speedo`}
-            className="shrink-0 rounded-md border border-zinc-800/80 bg-zinc-950/80 px-2.5 py-1 text-center backdrop-blur-sm tabular-nums"
-          >
-            <div className="flex items-baseline justify-center gap-1.5">
-              <span className="text-[10px] font-medium text-zinc-400">H</span>
-              <span className="text-base font-bold leading-none text-zinc-50">{hSpeed}</span>
-              {hDelta !== null && (
+          {/* Bottom-Left: Input Keys (WASD / DUCK / JUMP / M1 / M2 + Demoman Sticky Charge/Stickies) or minimal GND/WTR fallback */}
+          <div className="flex min-w-0 items-end gap-1">
+            {showInputKeys && telemetry?.valid ? (
+              <div
+                style={{
+                  transform:
+                    jumpHud.keysScale !== 1
+                      ? `scale(${Math.max(0.7, Math.min(1.25, jumpHud.keysScale)).toFixed(2)})`
+                      : undefined,
+                  transformOrigin: 'bottom left',
+                }}
+              >
+                <JumpInputKeys
+                  telemetry={telemetry}
+                  compact
+                  inWater={inWater}
+                  config={jumpHud}
+                  hudPanelId={`pane-${slot}-keys`}
+                />
+              </div>
+            ) : (
+              <div data-hud-panel={`pane-${slot}-flags`} className="flex items-center gap-1">
                 <span
-                  className={`text-xs font-semibold ${
-                    hDelta > 5
-                      ? 'text-emerald-400'
-                      : hDelta < -5
-                        ? 'text-rose-400'
-                        : 'text-zinc-400'
+                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                    onGround
+                      ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-500/40'
+                      : 'bg-zinc-900/75 text-zinc-500 border border-zinc-800'
                   }`}
                 >
-                  {hDelta >= 0 ? `+${hDelta}` : hDelta}
+                  {onGround ? 'GND' : 'AIR'}
                 </span>
-              )}
-            </div>
-            <div className="mt-0.5 flex items-center justify-center gap-2.5 text-[10px] text-zinc-400">
-              <span>A {aSpeed}</span>
-              <span>V {vSpeed >= 0 ? `+${vSpeed}` : vSpeed}</span>
-            </div>
+                {inWater && (
+                  <span className="rounded border border-sky-500/40 bg-sky-500/25 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-sky-300">
+                    WTR
+                  </span>
+                )}
+              </div>
+            )}
           </div>
+
+          {/* Bottom-Center: JumpHUD Horizontal Speedo + Vertical Heighto */}
+          {showSpeedoHeighto ? (
+            <SpeedoHeighto
+              speedo={activeSpeedo}
+              hDelta={hDelta}
+              variant="dual"
+              config={jumpHud}
+              hudPanelId={`pane-${slot}-speedo`}
+            />
+          ) : (
+            <div />
+          )}
 
           {/* Health & Clip */}
           <div
@@ -365,6 +537,10 @@ export const JumpHud: React.FC<JumpHudProps> = ({
   slotMetas,
   slotColors,
   states,
+  telemetry = [],
+  showSpeedoHeighto = true,
+  showInputKeys = true,
+  jumpHud = DEFAULT_JUMP_HUD_CONFIG,
   relativeTick,
   offsets,
   tickRate,
@@ -380,6 +556,8 @@ export const JumpHud: React.FC<JumpHudProps> = ({
   const metaB = slotMetas[1] ?? null;
   const stateA = states[0];
   const stateB = states[1];
+  const telemetryA = telemetry[0];
+  const telemetryB = telemetry[1];
   const colorA = slotColors[0] ?? SLOT_CSS_HEX[0];
   const colorB = slotColors[1] ?? SLOT_CSS_HEX[1];
   const loadedCount = slotMetas.filter((m) => m !== null).length;
@@ -398,6 +576,10 @@ export const JumpHud: React.FC<JumpHudProps> = ({
         meta={metaA}
         state={stateA}
         otherState={stateB}
+        telemetry={telemetryA}
+        showSpeedoHeighto={showSpeedoHeighto}
+        showInputKeys={showInputKeys}
+        jumpHud={jumpHud}
         runTimeSec={timeA}
         accentHex={colorA}
         isRef={refSlot === 0}
@@ -417,6 +599,10 @@ export const JumpHud: React.FC<JumpHudProps> = ({
         meta={metaB}
         state={stateB}
         otherState={stateA}
+        telemetry={telemetryB}
+        showSpeedoHeighto={showSpeedoHeighto}
+        showInputKeys={showInputKeys}
+        jumpHud={jumpHud}
         runTimeSec={timeB}
         accentHex={colorB}
         isRef={refSlot === 1}
@@ -438,6 +624,10 @@ export const JumpHud: React.FC<JumpHudProps> = ({
         meta={metaA}
         state={stateA}
         otherState={stateB}
+        telemetry={telemetryA}
+        showSpeedoHeighto={showSpeedoHeighto}
+        showInputKeys={showInputKeys}
+        jumpHud={jumpHud}
         runTimeSec={timeA}
         accentHex={colorA}
         isRef={refSlot === 0}
@@ -452,6 +642,10 @@ export const JumpHud: React.FC<JumpHudProps> = ({
         meta={metaB}
         state={stateB}
         otherState={stateA}
+        telemetry={telemetryB}
+        showSpeedoHeighto={showSpeedoHeighto}
+        showInputKeys={showInputKeys}
+        jumpHud={jumpHud}
         runTimeSec={timeB}
         accentHex={colorB}
         isRef={refSlot === 1}

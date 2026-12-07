@@ -28,10 +28,12 @@ import { ShotCadenceEvent, ShotTechniqueTag, SyncCameraCue } from '../engine/Run
 import {
   FLAG_ATTACKING,
   FLAG_DUCKING,
+  FLAG_IN_WATER,
   FLAG_ON_GROUND,
   RunMetadata,
   SampledPlayerState,
 } from '../engine/RunTrack';
+import type { SampledTelemetry } from '../engine/JumpTelemetry';
 import {
   DualPovRenderer,
   ProjectedGhostBadge,
@@ -41,7 +43,10 @@ import {
   ViewMode,
 } from '../modes/DualPovRenderer';
 import { SLOT_CSS_HEX } from '../render/GhostPlayer';
-import { formatRunTime, PovVitalsPill } from './JumpHud';
+import { getHudAnchorStyle, type JumpHudConfig } from '../engine/JumpHudConfig';
+import { formatRunTime, HudDragBox, PovVitalsPill } from './JumpHud';
+import { JumpInputKeys } from './JumpInputKeys';
+import { SpeedoHeighto } from './SpeedoHeighto';
 
 const QUICK_COLOR_SWATCHES = [
   '#f59e0b',
@@ -477,6 +482,7 @@ interface GhostBadgesOverlayProps {
   slotModelOverrides: SlotModelOverride[];
   refSlot: number;
   states: SampledPlayerState[];
+  telemetry?: SampledTelemetry[];
   liveTimeGaps: (number | null)[];
   relativeTick: number;
   offsets: number[];
@@ -494,6 +500,7 @@ interface GhostBadgesOverlayProps {
   toastNode?: React.ReactNode;
   settings: ViewerSettings;
   onSettings: (update: Partial<ViewerSettings>) => void;
+  hudDragMode?: boolean;
   droneVersion: DroneVersion;
   dronePreset: DronePreset;
   droneStatus: 'idle' | 'planning' | 'ready';
@@ -536,6 +543,7 @@ export const GhostBadgesOverlay: React.FC<GhostBadgesOverlayProps> = ({
   slotModelOverrides,
   refSlot,
   states,
+  telemetry = [],
   liveTimeGaps,
   relativeTick,
   offsets,
@@ -553,6 +561,7 @@ export const GhostBadgesOverlay: React.FC<GhostBadgesOverlayProps> = ({
   toastNode,
   settings,
   onSettings,
+  hudDragMode = false,
   droneVersion,
   dronePreset,
   droneStatus,
@@ -1378,79 +1387,317 @@ export const GhostBadgesOverlay: React.FC<GhostBadgesOverlayProps> = ({
         <div className="flex-1" />
       )}
 
-      {/* BOTTOM SAFE-AREA STACK: Toasts, Shot Cadence HUD, Camera Hint / POV Vitals */}
+      {/* BOTTOM SAFE-AREA STACK: Toasts, Shot Cadence HUD, Speedo/Heighto, Input Keys, Camera Hint / POV Vitals */}
       <div className="flex shrink-0 flex-col gap-1.5 min-w-0">
         {toastNode && <div className="flex flex-col items-center gap-1.5">{toastNode}</div>}
 
         {viewMode === 'shared-world' ? (
-          <>
-            {recentShotEvent && (
-              <div className="flex justify-start min-w-0">
-                <ShotCadencePill
-                  event={recentShotEvent}
-                  slotIndex={recentShotSlot}
-                  slotColors={slotColors}
-                />
-              </div>
-            )}
+          (() => {
+            const isFollowing = sharedCameraMode === 'drone' || sharedCameraMode === 'chase';
+            let followedIdx = chaseSlot;
+            if (!slotMetas[followedIdx]) {
+              const found = slotMetas.findIndex((m) => m !== null);
+              followedIdx = found >= 0 ? found : 0;
+            }
+            const followedTelemetry = isFollowing ? telemetry[followedIdx] : undefined;
+            const followedState = isFollowing ? states[followedIdx] : undefined;
+            const followedInWater = followedState ? (followedState.flags & FLAG_IN_WATER) !== 0 : false;
+            const jh = settings.jumpHud;
+            const showSharedSpeedo =
+              isFollowing && settings.showSpeedoHeighto && Boolean(followedTelemetry?.valid);
+            const showSharedKeys =
+              isFollowing && settings.showInputKeys && Boolean(followedTelemetry?.valid);
+            const speedoFree =
+              jh.speedoPosition !== 'default' || jh.speedoOffsetX !== 0 || jh.speedoOffsetY !== 0;
+            const keysFree =
+              jh.keysPosition !== 'default' || jh.keysOffsetX !== 0 || jh.keysOffsetY !== 0;
+            const showDockedSpeedo = showSharedSpeedo && !speedoFree;
+            const showDockedKeys = showSharedKeys && !keysFree;
+            const showBottomTelemetryRow = Boolean(recentShotEvent) || showDockedSpeedo || showDockedKeys;
 
-            <div className="flex justify-center min-w-0">
-              <div
-                data-hud-panel="camera-hint"
-                className="max-w-full rounded-full border border-zinc-800/90 bg-zinc-950/85 px-3.5 py-1 text-center text-[11px] text-zinc-300 shadow-lg backdrop-blur"
-              >
-                {sharedCameraMode === 'freecam' ? (
-                  cameraPathActive ? (
-                    <span className="inline-flex items-center gap-2 text-fuchsia-200">
-                      <Clapperboard className="h-3.5 w-3.5 shrink-0 text-fuchsia-400" />
-                      <span>
-                        Playing smooth cinematic camera path ({cameraKeyframes.length} keyframes) ·
-                        Click <b>Active</b> to resume Free-Cam
-                      </span>
-                    </span>
-                  ) : pointerLocked ? (
-                    <span className="inline-flex items-center gap-2">
-                      <Crosshair className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-                      <span>
-                        <b>WASD</b> Fly · <b>Space/Ctrl</b> Up/Down · <b>Shift</b> Fast · <b>K</b>{' '}
-                        Drop Cam Key · <b>Scroll</b> Speed ({freeCamSpeed} u/s) · <b>Esc</b> Unlock
-                      </span>
-                    </span>
-                  ) : (
-                    <span>
-                      Click viewport to fly · <b>K</b> Drop Cam Keyframe · <b>X</b> X-Ray ·{' '}
-                      <b>1–5</b> POV · <b>C</b> Cycle Cam
-                      {trailsActive ? ' · Click 3D trail to seek' : ''}
-                    </span>
-                  )
-                ) : sharedCameraMode === 'drone' ? (
-                  <span>
-                    <b className="text-emerald-300">Predictive Drone Cam</b> · Drag to nudge orbit ·
-                    Scroll distance · <b>1–5</b> Switch runner · <b>C</b> Cycle Cam
-                    {trailsActive ? ' · Click 3D trail to seek' : ''}
-                  </span>
-                ) : (
-                  <span>
-                    Drag to orbit Chase Cam · Scroll to zoom · <b>X</b> X-Ray · <b>1–5</b> Switch
-                    runner · <b>C</b> Cycle Cam{trailsActive ? ' · Click 3D trail to seek' : ''}
-                  </span>
+            const updateJh = (patch: Partial<JumpHudConfig>) =>
+              onSettings({ jumpHud: { ...jh, ...patch } });
+
+            return (
+              <>
+                {showSharedSpeedo && speedoFree && followedTelemetry && (
+                  <HudDragBox
+                    dragMode={hudDragMode}
+                    label="Speedo"
+                    offsetX={jh.speedoOffsetX}
+                    offsetY={jh.speedoOffsetY}
+                    onDragOffset={(nx, ny) =>
+                      updateJh({
+                        speedoPosition: jh.speedoPosition === 'default' ? 'bottom-right' : jh.speedoPosition,
+                        speedoOffsetX: nx,
+                        speedoOffsetY: ny,
+                      })
+                    }
+                    className="absolute z-20"
+                    style={getHudAnchorStyle(
+                      jh.speedoPosition === 'default' ? 'bottom-right' : jh.speedoPosition,
+                      jh.speedoOffsetX,
+                      jh.speedoOffsetY,
+                      jh.speedoScale,
+                    )}
+                  >
+                    <SpeedoHeighto speedo={followedTelemetry.speedo} variant="pill" config={jh} />
+                  </HudDragBox>
                 )}
-              </div>
-            </div>
-          </>
+
+                {showSharedKeys && keysFree && followedTelemetry && (
+                  <HudDragBox
+                    dragMode={hudDragMode}
+                    label="Keys"
+                    offsetX={jh.keysOffsetX}
+                    offsetY={jh.keysOffsetY}
+                    onDragOffset={(nx, ny) =>
+                      updateJh({
+                        keysPosition: jh.keysPosition === 'default' ? 'bottom-right' : jh.keysPosition,
+                        keysOffsetX: nx,
+                        keysOffsetY: ny,
+                      })
+                    }
+                    className="absolute z-20"
+                    style={getHudAnchorStyle(
+                      jh.keysPosition === 'default' ? 'bottom-right' : jh.keysPosition,
+                      jh.keysOffsetX,
+                      jh.keysOffsetY,
+                      jh.keysScale,
+                    )}
+                  >
+                    <JumpInputKeys
+                      telemetry={followedTelemetry}
+                      compact={jh.keysLayout === 'compact'}
+                      inWater={followedInWater}
+                      config={jh}
+                    />
+                  </HudDragBox>
+                )}
+
+                {showBottomTelemetryRow && (
+                  <div className="flex items-end justify-between gap-2 min-w-0">
+                    <div className="min-w-0">
+                      {recentShotEvent && (
+                        <ShotCadencePill
+                          event={recentShotEvent}
+                          slotIndex={recentShotSlot}
+                          slotColors={slotColors}
+                        />
+                      )}
+                    </div>
+                    {(showDockedSpeedo || showDockedKeys) && followedTelemetry && (
+                      <div className="flex shrink-0 items-end gap-2">
+                        {showDockedSpeedo && (
+                          <HudDragBox
+                            dragMode={hudDragMode}
+                            label="Speedo"
+                            offsetX={jh.speedoOffsetX}
+                            offsetY={jh.speedoOffsetY}
+                            onDragOffset={(nx, ny) =>
+                              updateJh({
+                                speedoPosition: 'bottom-right',
+                                speedoOffsetX: nx,
+                                speedoOffsetY: ny,
+                              })
+                            }
+                            style={{
+                              transform: jh.speedoScale !== 1 ? `scale(${jh.speedoScale.toFixed(2)})` : undefined,
+                              transformOrigin: 'bottom right',
+                            }}
+                          >
+                            <SpeedoHeighto speedo={followedTelemetry.speedo} variant="pill" config={jh} />
+                          </HudDragBox>
+                        )}
+                        {showDockedKeys && (
+                          <HudDragBox
+                            dragMode={hudDragMode}
+                            label="Keys"
+                            offsetX={jh.keysOffsetX}
+                            offsetY={jh.keysOffsetY}
+                            onDragOffset={(nx, ny) =>
+                              updateJh({
+                                keysPosition: 'bottom-right',
+                                keysOffsetX: nx,
+                                keysOffsetY: ny,
+                              })
+                            }
+                            style={{
+                              transform: jh.keysScale !== 1 ? `scale(${jh.keysScale.toFixed(2)})` : undefined,
+                              transformOrigin: 'bottom right',
+                            }}
+                          >
+                            <JumpInputKeys
+                              telemetry={followedTelemetry}
+                              compact
+                              inWater={followedInWater}
+                              config={jh}
+                            />
+                          </HudDragBox>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex justify-center min-w-0">
+                  <div
+                    data-hud-panel="camera-hint"
+                    className="max-w-full rounded-full border border-zinc-800/90 bg-zinc-950/85 px-3.5 py-1 text-center text-[11px] text-zinc-300 shadow-lg backdrop-blur"
+                  >
+                    {sharedCameraMode === 'freecam' ? (
+                      cameraPathActive ? (
+                        <span className="inline-flex items-center gap-2 text-fuchsia-200">
+                          <Clapperboard className="h-3.5 w-3.5 shrink-0 text-fuchsia-400" />
+                          <span>
+                            Playing smooth cinematic camera path ({cameraKeyframes.length} keyframes) ·
+                            Click <b>Active</b> to resume Free-Cam
+                          </span>
+                        </span>
+                      ) : pointerLocked ? (
+                        <span className="inline-flex items-center gap-2">
+                          <Crosshair className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                          <span>
+                            <b>WASD</b> Fly · <b>Space/Ctrl</b> Up/Down · <b>Shift</b> Fast · <b>K</b>{' '}
+                            Drop Cam Key · <b>Scroll</b> Speed ({freeCamSpeed} u/s) · <b>Esc</b> Unlock
+                          </span>
+                        </span>
+                      ) : (
+                        <span>
+                          Click viewport to fly · <b>K</b> Drop Cam Keyframe · <b>X</b> X-Ray ·{' '}
+                          <b>1–5</b> POV · <b>C</b> Cycle Cam
+                          {trailsActive ? ' · Click 3D trail to seek' : ''}
+                        </span>
+                      )
+                    ) : sharedCameraMode === 'drone' ? (
+                      <span>
+                        <b className="text-emerald-300">Predictive Drone Cam</b> · Drag to nudge orbit ·
+                        Scroll distance · <b>1–5</b> Switch runner · <b>C</b> Cycle Cam
+                        {trailsActive ? ' · Click 3D trail to seek' : ''}
+                      </span>
+                    ) : (
+                      <span>
+                        Drag to orbit Chase Cam · Scroll to zoom · <b>X</b> X-Ray · <b>1–5</b> Switch
+                        runner · <b>C</b> Cycle Cam{trailsActive ? ' · Click 3D trail to seek' : ''}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </>
+            );
+          })()
         ) : (
-          <div className="flex items-end justify-between gap-2 min-w-0">
-            <div className="min-w-0">
-              {recentShotEvent && (
-                <ShotCadencePill
-                  event={recentShotEvent}
-                  slotIndex={recentShotSlot}
-                  slotColors={slotColors}
-                />
-              )}
-            </div>
-            <PovVitalsPill povSlot={povSlot} slotMetas={slotMetas} states={states} />
-          </div>
+          (() => {
+            let activePovIdx = povSlot;
+            if (!slotMetas[activePovIdx]) {
+              const found = slotMetas.findIndex((m) => m !== null);
+              activePovIdx = found >= 0 ? found : 0;
+            }
+            const activePovTelemetry = telemetry[activePovIdx];
+            const activePovState = states[activePovIdx];
+            const povInWater = activePovState ? (activePovState.flags & FLAG_IN_WATER) !== 0 : false;
+            const jh = settings.jumpHud;
+            const updateJh = (patch: Partial<JumpHudConfig>) =>
+              onSettings({ jumpHud: { ...jh, ...patch } });
+            const keysFree =
+              jh.keysPosition !== 'default' || jh.keysOffsetX !== 0 || jh.keysOffsetY !== 0;
+
+            return (
+              <>
+                {/* POV Speedo & Heighto for edge-anchored presets (crosshair-anchored presets render canvas-aligned in App.tsx) */}
+                {settings.showSpeedoHeighto &&
+                  activePovTelemetry?.valid &&
+                  jh.speedoPosition !== 'default' &&
+                  jh.speedoPosition !== 'below-crosshair' &&
+                  jh.speedoPosition !== 'above-crosshair' && (
+                  <HudDragBox
+                    dragMode={hudDragMode}
+                    label="Speedo"
+                    offsetX={jh.speedoOffsetX}
+                    offsetY={jh.speedoOffsetY}
+                    onDragOffset={(nx, ny) =>
+                      updateJh({
+                        speedoPosition: jh.speedoPosition,
+                        speedoOffsetX: nx,
+                        speedoOffsetY: ny,
+                      })
+                    }
+                    className="absolute z-20"
+                    style={getHudAnchorStyle(
+                      jh.speedoPosition,
+                      jh.speedoOffsetX,
+                      jh.speedoOffsetY,
+                      jh.speedoScale,
+                    )}
+                  >
+                    <SpeedoHeighto speedo={activePovTelemetry.speedo} variant="pov" config={jh} />
+                  </HudDragBox>
+                )}
+
+                {/* POV Input Keys (freely anchored when customized) */}
+                {settings.showInputKeys && keysFree && activePovTelemetry?.valid && (
+                  <HudDragBox
+                    dragMode={hudDragMode}
+                    label="Keys"
+                    offsetX={jh.keysOffsetX}
+                    offsetY={jh.keysOffsetY}
+                    onDragOffset={(nx, ny) =>
+                      updateJh({
+                        keysPosition: jh.keysPosition === 'default' ? 'bottom-right' : jh.keysPosition,
+                        keysOffsetX: nx,
+                        keysOffsetY: ny,
+                      })
+                    }
+                    className="absolute z-20"
+                    style={getHudAnchorStyle(
+                      jh.keysPosition === 'default' ? 'bottom-right' : jh.keysPosition,
+                      jh.keysOffsetX,
+                      jh.keysOffsetY,
+                      jh.keysScale,
+                    )}
+                  >
+                    <JumpInputKeys telemetry={activePovTelemetry} inWater={povInWater} config={jh} />
+                  </HudDragBox>
+                )}
+
+                <div className="flex items-end justify-between gap-2 min-w-0">
+                  <div className="min-w-0">
+                    {recentShotEvent && (
+                      <ShotCadencePill
+                        event={recentShotEvent}
+                        slotIndex={recentShotSlot}
+                        slotColors={slotColors}
+                      />
+                    )}
+                  </div>
+                  <div className="flex shrink-0 items-end gap-2">
+                    {settings.showInputKeys && !keysFree && activePovTelemetry?.valid && (
+                      <HudDragBox
+                        dragMode={hudDragMode}
+                        label="Keys"
+                        offsetX={jh.keysOffsetX}
+                        offsetY={jh.keysOffsetY}
+                        onDragOffset={(nx, ny) =>
+                          updateJh({
+                            keysPosition: 'bottom-right',
+                            keysOffsetX: nx,
+                            keysOffsetY: ny,
+                          })
+                        }
+                        style={{
+                          transform: jh.keysScale !== 1 ? `scale(${jh.keysScale.toFixed(2)})` : undefined,
+                          transformOrigin: 'bottom right',
+                        }}
+                      >
+                        <JumpInputKeys telemetry={activePovTelemetry} inWater={povInWater} config={jh} />
+                      </HudDragBox>
+                    )}
+                    <PovVitalsPill povSlot={povSlot} slotMetas={slotMetas} states={states} />
+                  </div>
+                </div>
+              </>
+            );
+          })()
         )}
       </div>
     </div>

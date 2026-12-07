@@ -31,6 +31,45 @@ export const PROJ_KIND_OTHER = 4;
 
 export const PROJ_FLAG_HAS_DETONATION = 1 << 0;
 
+/** TF2 Stickybomb Launcher launch speed constants (HU/s) and max charge duration (s). */
+export const STICKY_UNCHARGED_SPEED = 925;
+export const STICKY_FULL_CHARGE_SPEED = 2409;
+export const STICKY_CHARGE_THRESHOLD_SPEED = 960;
+export const STICKY_MAX_CHARGE_SECONDS = 4.0;
+
+/**
+ * Computes a Demoman stickybomb's charge fraction (`0..1`) from its initial launch speed.
+ * Returns `0` for uncharged stickies (`<= 960 u/s`) or invalid/missing samples.
+ */
+export function computeStickyChargeFraction(
+  track: Pick<RunTrack, 'metadata' | 'projSampleTicks' | 'projSampleX' | 'projSampleY' | 'projSampleZ'>,
+  proj: ProjectileHeader,
+): number {
+  if (proj.kind !== PROJ_KIND_STICKY || proj.sampleCount < 2) return 0;
+  const tickRate = track.metadata.tickRate || 200 / 3;
+  const i0 = proj.sampleOffset;
+  const maxJ = Math.min(i0 + proj.sampleCount - 1, i0 + 3);
+  const t0 = track.projSampleTicks[i0];
+
+  for (let j = i0 + 1; j <= maxJ; j++) {
+    const dtTicks = track.projSampleTicks[j] - t0;
+    if (dtTicks <= 0) continue;
+    const dt = dtTicks / tickRate;
+    if (dt > 0.25) return 0;
+    const vx = (track.projSampleX[j] - track.projSampleX[i0]) / dt;
+    const vy = (track.projSampleY[j] - track.projSampleY[i0]) / dt;
+    // Compensate half-step TF2 gravity (800 u/s^2) over dt to recover initial launch speed
+    const vz = (track.projSampleZ[j] - track.projSampleZ[i0]) / dt + 400 * dt;
+    const speed = Math.hypot(vx, vy, vz);
+    if (speed <= STICKY_CHARGE_THRESHOLD_SPEED || speed > 3200) return 0;
+    return Math.min(
+      1,
+      Math.max(0, (speed - STICKY_UNCHARGED_SPEED) / (STICKY_FULL_CHARGE_SPEED - STICKY_UNCHARGED_SPEED)),
+    );
+  }
+  return 0;
+}
+
 export const WEAPON_UNKNOWN = 0;
 export const WEAPON_ROCKET_LAUNCHER = 1;
 export const WEAPON_ORIGINAL = 2;
@@ -340,16 +379,17 @@ export class RunTrack {
       projSampleY,
       projSampleZ,
     );
-    track.repairStvDerivedFields();
+    track.postProcessTrack();
     return track;
   }
 
   /**
    * Repairs fields that older cached STV `.syncrun` files left zero/constant
    * (zero velocity from baseline `DT_LocalPlayerExclusive`, constant `viewOffsetZ`,
-   * and missing `FLAG_ATTACKING` pulses on projectile spawns).
+   * missing `FLAG_ATTACKING` pulses on projectile spawns, Demoman sticky charge M1 holds,
+   * and `FLAG_SECONDARY_ATTACK` pulses on sticky detonations).
    */
-  private repairStvDerivedFields(): void {
+  private postProcessTrack(): void {
     const n = this.tickCount;
     if (n === 0) return;
     const tickRate = this.metadata.tickRate || 200 / 3;
@@ -414,11 +454,19 @@ export class RunTrack {
       }
     }
 
-    // 3. Ensure FLAG_ATTACKING pulses on every spawned projectile tick
+    // 3. Upgrade legacy Soldier PROJ_KIND_OTHER entries (e.g. Cow Mangler EnergyBall in older
+    //    cached .syncrun files) to PROJ_KIND_ROCKET so they get proper orientation, smoke, lights,
+    //    and blasts, and ensure FLAG_ATTACKING / FLAG_SECONDARY_ATTACK pulses are present.
     if (this.projectiles.length > 0) {
+      const isSoldierRun = this.metadata.playerClass.toLowerCase() === 'soldier';
+      let prevStickySpawnTick = -Infinity;
       for (let p = 0; p < this.projectiles.length; p++) {
-        const sTick = this.projectiles[p].spawnTick;
-        // Binary search closest tick
+        const proj = this.projectiles[p];
+        if (isSoldierRun && proj.kind === PROJ_KIND_OTHER) {
+          proj.kind = PROJ_KIND_ROCKET;
+        }
+        const sTick = proj.spawnTick;
+        // Binary search first index with ticks[lo] >= sTick
         let lo = 0;
         let hi = n - 1;
         while (lo < hi) {
@@ -431,6 +479,46 @@ export class RunTrack {
         for (let k = from; k <= to; k++) {
           if (Math.abs(this.ticks[k] - sTick) <= 6) {
             this.flags[k] |= FLAG_ATTACKING;
+          }
+        }
+
+        if (proj.kind === PROJ_KIND_STICKY) {
+          // 3a. Reconstruct M1 hold during sticky charge from initial launch speed
+          const chargeFrac = computeStickyChargeFraction(this, proj);
+          if (chargeFrac > 0) {
+            const chargeTicks = chargeFrac * STICKY_MAX_CHARGE_SECONDS * tickRate;
+            const chargeStartTick = Math.max(prevStickySpawnTick + 1, sTick - chargeTicks);
+            // Walk backwards from spawn index while within charge window and no replay cut
+            let k = lo;
+            if (this.ticks[k] > sTick && k > 0) k--;
+            while (k >= 0 && this.ticks[k] >= chargeStartTick) {
+              if (k + 1 <= lo && k + 1 < n && isReplayCut(this, tickRate, k, k + 1)) {
+                break;
+              }
+              this.flags[k] |= FLAG_ATTACKING;
+              k--;
+            }
+          }
+          prevStickySpawnTick = sTick;
+
+          // 3b. Pulse FLAG_SECONDARY_ATTACK (~6 ticks / ~90ms) at every sticky detonation
+          if (proj.hasDetonation) {
+            const detTick = proj.endTick;
+            let dLo = 0;
+            let dHi = n - 1;
+            while (dLo < dHi) {
+              const mid = (dLo + dHi) >> 1;
+              if (this.ticks[mid] < detTick) dLo = mid + 1;
+              else dHi = mid;
+            }
+            const dFrom = Math.max(0, dLo - 1);
+            const dTo = Math.min(n - 1, dLo + 3);
+            for (let k = dFrom; k <= dTo; k++) {
+              const dt = this.ticks[k] - detTick;
+              if (dt >= -2 && dt <= 6) {
+                this.flags[k] |= FLAG_SECONDARY_ATTACK;
+              }
+            }
           }
         }
       }
@@ -617,9 +705,57 @@ export class RunTrack {
         const x = this.projSampleX[lo] + (this.projSampleX[hi] - this.projSampleX[lo]) * a;
         const y = this.projSampleY[lo] + (this.projSampleY[hi] - this.projSampleY[lo]) * a;
         const z = this.projSampleZ[lo] + (this.projSampleZ[hi] - this.projSampleZ[lo]) * a;
-        const vx = this.projSampleX[hi] - this.projSampleX[lo];
-        const vy = this.projSampleY[hi] - this.projSampleY[lo];
-        const vz = this.projSampleZ[hi] - this.projSampleZ[lo];
+
+        // Resolve a non-zero travel direction even on exact spawn/end boundary ticks (where lo === hi),
+        // duplicate-position samples, or 1-sample point-blank rockets (using player eye angles).
+        let vx = this.projSampleX[hi] - this.projSampleX[lo];
+        let vy = this.projSampleY[hi] - this.projSampleY[lo];
+        let vz = this.projSampleZ[hi] - this.projSampleZ[lo];
+        let dirLenSq = vx * vx + vy * vy + vz * vz;
+
+        if ((dirLenSq <= 1e-4 || dirLenSq > 2000 * 2000) && end > start) {
+          // Prefer the adjacent segment inside [start..end] without teleport spikes
+          const tryPair = (iA: number, iB: number): boolean => {
+            const dx = this.projSampleX[iB] - this.projSampleX[iA];
+            const dy = this.projSampleY[iB] - this.projSampleY[iA];
+            const dz = this.projSampleZ[iB] - this.projSampleZ[iA];
+            const l2 = dx * dx + dy * dy + dz * dz;
+            if (l2 > 1e-4 && l2 <= 2000 * 2000) {
+              vx = dx;
+              vy = dy;
+              vz = dz;
+              dirLenSq = l2;
+              return true;
+            }
+            return false;
+          };
+
+          let found = false;
+          for (let step = 1; step <= 4 && !found; step++) {
+            if (hi + step <= end && tryPair(hi + step - 1, hi + step)) found = true;
+            else if (lo - step >= start && tryPair(lo - step, lo - step + 1)) found = true;
+          }
+          if (!found) {
+            tryPair(start, end);
+          }
+        }
+
+        if (dirLenSq <= 1e-4 && this.tickCount > 0) {
+          // Single-sample (e.g. point-blank) projectile: align with player's aim at spawnTick
+          let pLo = 0;
+          let pHi = this.tickCount - 1;
+          while (pLo < pHi) {
+            const mid = (pLo + pHi) >> 1;
+            if (this.ticks[mid] < proj.spawnTick) pLo = mid + 1;
+            else pHi = mid;
+          }
+          const pitchRad = (this.eyePitch[pLo] * Math.PI) / 180;
+          const yawRad = (this.eyeYaw[pLo] * Math.PI) / 180;
+          const cp = Math.cos(pitchRad);
+          vx = cp * Math.cos(yawRad);
+          vy = cp * Math.sin(yawRad);
+          vz = -Math.sin(pitchRad);
+        }
 
         if (activeCount >= outActive.length) {
           outActive.push({ kind: proj.kind, x, y, z, vx, vy, vz });

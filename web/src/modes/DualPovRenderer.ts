@@ -42,6 +42,14 @@ import {
   SampledPlayerState,
 
 } from '../engine/RunTrack';
+import { DEFAULT_JUMP_HUD_CONFIG, type JumpHudConfig } from '../engine/JumpHudConfig';
+import {
+  buildTrackTelemetry,
+  createEmptyTelemetry,
+  SampledTelemetry,
+  sampleTrackTelemetry,
+  TrackTelemetry,
+} from '../engine/JumpTelemetry';
 import {
   CheckpointSplitRow,
   computeCheckpointSplits,
@@ -223,6 +231,12 @@ export interface ViewerSettings extends WeaponAppearance {
   nametagCompact: boolean;
   /** Show live shot/sync-rocket cadence HUD toast when shots fire/detonate */
   showShotCadenceHud: boolean;
+  /** Show JumpHUD-inspired horizontal speedo & vertical heighto bars */
+  showSpeedoHeighto: boolean;
+  /** Show WASD / DUCK / JUMP / M1 / M2 (+ Demoman sticky charge & stickies) keycap overlay */
+  showInputKeys: boolean;
+  /** JumpHUD customization settings (size, position, bars, colors, crosshair) */
+  jumpHud: JumpHudConfig;
   /** Show green/red gain/loss segments on timeline scrubber */
   showTimelineHeatmap: boolean;
   /** Which loaded slot acts as the Reference (REF) run for all comparisons & splits */
@@ -270,6 +284,7 @@ export interface HudFrameSnapshot {
   clock: ClockStateSnapshot;
   fps: number;
   states: SampledPlayerState[];
+  telemetry: SampledTelemetry[];
   stateA: SampledPlayerState;
   stateB: SampledPlayerState;
   liveTimeGaps: (number | null)[];
@@ -328,6 +343,8 @@ function cssHexToNumber(css: string, fallback: number): number {
 interface RunSlotRuntime {
   track: RunTrack | null;
   sample: SampledPlayerState;
+  telemetry: TrackTelemetry | null;
+  telemetrySample: SampledTelemetry;
   ghost: GhostPlayer;
   proj: ProjectileRenderer;
   smoke: RocketSmokeRenderer;
@@ -445,6 +462,9 @@ export class DualPovRenderer {
     nametagScale: 1.0,
     nametagCompact: false,
     showShotCadenceHud: true,
+    showSpeedoHeighto: true,
+    showInputKeys: true,
+    jumpHud: { ...DEFAULT_JUMP_HUD_CONFIG },
     showTimelineHeatmap: true,
     refSlot: 0,
     slotColors: [...SLOT_CSS_HEX],
@@ -577,6 +597,8 @@ export class DualPovRenderer {
       this.slots.push({
         track: null,
         sample: createEmptySample(),
+        telemetry: null,
+        telemetrySample: createEmptyTelemetry(),
         ghost,
         proj,
         smoke,
@@ -1593,6 +1615,8 @@ export class DualPovRenderer {
     }
 
     slot.track = track;
+    slot.proj.hideAll();
+    slot.smoke.hide();
     if (track && !this.sound.muted && this.sound.useTf2Sounds) void this.sound.ensurePreloaded();
     slot.comparison = null;
     slot.prevDemoTick = null;
@@ -1646,8 +1670,12 @@ export class DualPovRenderer {
       );
 
       slot.stats = computeRunStats(track);
+      slot.telemetry = buildTrackTelemetry(track);
+      slot.telemetrySample.valid = false;
     } else {
       slot.sample.valid = false;
+      slot.telemetry = null;
+      slot.telemetrySample.valid = false;
       slot.stats = null;
       slot.ghost.setCosmetics([], 0);
       slot.ghost.root.visible = false;
@@ -1804,6 +1832,11 @@ export class DualPovRenderer {
       clock: this.clock.snapshot(),
       fps: this.currentFps,
       states: this.slots.map((s) => ({ ...s.sample })),
+      telemetry: this.slots.map((s) => ({
+        ...s.telemetrySample,
+        keys: { ...s.telemetrySample.keys },
+        speedo: { ...s.telemetrySample.speedo },
+      })),
       stateA: { ...this.slots[0].sample },
       stateB: { ...this.slots[1].sample },
       liveTimeGaps,
@@ -1919,6 +1952,11 @@ export class DualPovRenderer {
 
       if (slot.track && demoTick !== null) {
         slot.track.sampleAtDemoTick(demoTick, slot.sample);
+        if (slot.telemetry) {
+          sampleTrackTelemetry(slot.telemetry, demoTick, slot.telemetrySample);
+        } else {
+          slot.telemetrySample.valid = false;
+        }
         if (this.settings.viewMode === 'shared-world' && this.settings.sharedCameraMode === 'drone' &&
           this.settings.droneVersion !== 'v1' && i === this.getEffectiveDroneSlot()) {
           slot.track.stabilizeDroneOrigin(demoTick, slot.sample);
@@ -1975,6 +2013,7 @@ export class DualPovRenderer {
         }
       } else {
         slot.sample.valid = false;
+        slot.telemetrySample.valid = false;
         slot.ghost.root.visible = false;
         slot.proj.hideAll();
         slot.smoke.hide();
@@ -2554,14 +2593,14 @@ export class DualPovRenderer {
 
     if (layout === 'stacked') {
       const halfH = Math.floor(fullH / 2);
-      const rectA = this.fitAspect(0, halfH + 1, fullW, fullH - halfH - 1);
-      const rectB = this.fitAspect(0, 0, fullW, halfH - 1);
+      const rectA = this.fitAspect(0, halfH, fullW, fullH - halfH);
+      const rectB = this.fitAspect(0, 0, fullW, halfH);
       this.renderDualPane(0, this.cameraA, validA, rectA, fullH, 'A', badges);
       this.renderDualPane(1, this.cameraB, validB, rectB, fullH, 'B', badges);
     } else {
       const halfW = Math.floor(fullW / 2);
-      const rectA = this.fitAspect(0, 0, halfW - 1, fullH);
-      const rectB = this.fitAspect(halfW + 1, 0, fullW - halfW - 1, fullH);
+      const rectA = this.fitAspect(0, 0, halfW, fullH);
+      const rectB = this.fitAspect(halfW, 0, fullW - halfW, fullH);
       this.renderDualPane(0, this.cameraA, validA, rectA, fullH, 'A', badges);
       this.renderDualPane(1, this.cameraB, validB, rectB, fullH, 'B', badges);
     }

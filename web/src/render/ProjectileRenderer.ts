@@ -561,8 +561,9 @@ export class ProjectileRenderer {
           slot.flame.scale.set(1.0, 1.0, flicker);
         }
         sourceToThree(item.vx, item.vy, item.vz, _dir);
-        if (_dir.lengthSq() > 0.001) {
-          _target.copy(_pos).add(_dir);
+        if (_dir.lengthSq() > 1e-6) {
+          _dir.normalize();
+          _target.copy(_pos).addScaledVector(_dir, 100);
           slot.root.lookAt(_target);
         }
       } else if (item.kind === PROJ_KIND_PIPE && pIdx < MAX_PROJECTILES) {
@@ -574,8 +575,9 @@ export class ProjectileRenderer {
         slot.root.position.copy(_pos);
         slot.root.scale.setScalar(this.projectileScale);
         sourceToThree(item.vx, item.vy, item.vz, _dir);
-        if (_dir.lengthSq() > 1.0) {
-          _target.copy(_pos).add(_dir);
+        if (_dir.lengthSq() > 0.01) {
+          _dir.normalize();
+          _target.copy(_pos).addScaledVector(_dir, 100);
           slot.root.lookAt(_target);
           slot.root.rotateZ(elapsedSec * 7.5 + pIdx * 1.3);
         }
@@ -612,6 +614,15 @@ export class ProjectileRenderer {
         slot.root.visible = true;
         slot.root.position.copy(_pos);
         slot.root.scale.setScalar(this.projectileScale);
+        if (slot.flame.visible) {
+          slot.flame.scale.set(1.0, 1.0, flicker);
+        }
+        sourceToThree(item.vx, item.vy, item.vz, _dir);
+        if (_dir.lengthSq() > 1e-6) {
+          _dir.normalize();
+          _target.copy(_pos).addScaledVector(_dir, 100);
+          slot.root.lookAt(_target);
+        }
       }
     }
 
@@ -867,9 +878,18 @@ export class ProjectileRenderer {
   }
 
   hideAll(): void {
-    for (const s of this.rocketSlots) s.root.visible = false;
-    for (const s of this.pipeSlots) s.root.visible = false;
-    for (const s of this.stickySlots) s.root.visible = false;
+    for (const s of this.rocketSlots) {
+      s.root.visible = false;
+      s.root.quaternion.identity();
+    }
+    for (const s of this.pipeSlots) {
+      s.root.visible = false;
+      s.root.quaternion.identity();
+    }
+    for (const s of this.stickySlots) {
+      s.root.visible = false;
+      s.root.quaternion.identity();
+    }
     for (const m of this.detMeshes) m.visible = false;
   }
 

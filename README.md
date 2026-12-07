@@ -6,7 +6,7 @@
 
 Built with **Rust** (`axum`, `tf-demo-parser`, `vbsp`, `rust-embed`) and **TypeScript + Three.js (WebGL2) + React + Tailwind CSS**.
 
-![Version](https://img.shields.io/badge/version-0.9.0-f59e0b?style=flat-square)
+![Version](https://img.shields.io/badge/version-1.0.0-f59e0b?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-22c55e?style=flat-square)
 ![Stack](https://img.shields.io/badge/Rust_+_Three.js-WebGL2-3b82f6?style=flat-square)
 ![Made by Jadro](https://img.shields.io/badge/made_by-Jadro-5865F2?style=flat-square&logo=discord&logoColor=white)
@@ -15,7 +15,7 @@ Built with **Rust** (`axum`, `tf-demo-parser`, `vbsp`, `rust-embed`) and **TypeS
 
 <br />
 
-[![Download JumpLab for Windows](https://img.shields.io/badge/⬇_Download_JumpLab_v0.9.0_(Windows_x64)-f59e0b?style=for-the-badge)](https://github.com/Jadro20/jumplab/releases/latest)
+[![Download JumpLab for Windows](https://img.shields.io/badge/⬇_Download_JumpLab_v1.0.0_(Windows_x64)-f59e0b?style=for-the-badge)](https://github.com/Jadro20/jumplab/releases/latest)
 
 <br />
 
@@ -33,9 +33,9 @@ Built with **Rust** (`axum`, `tf-demo-parser`, `vbsp`, `rust-embed`) and **TypeS
 > **Do not click the green `<> Code → Download ZIP` button** — that only downloads the raw source code. Download the ready-to-run app from the **[Releases page](https://github.com/Jadro20/jumplab/releases/latest)** instead.
 
 1. **Download the app**
-   - Go to **[Releases (Latest)](https://github.com/Jadro20/jumplab/releases/latest)** and under **Assets** click **`jumplab-v0.9.0-win64.zip`**.
+   - Go to **[Releases (Latest)](https://github.com/Jadro20/jumplab/releases/latest)** and under **Assets** click **`jumplab-v1.0.0-win64.zip`**.
 2. **Unzip the folder**
-   - Right-click `jumplab-v0.9.0-win64.zip` → **Extract All...** and pick any folder (for example, your Desktop or Documents).
+   - Right-click `jumplab-v1.0.0-win64.zip` → **Extract All...** and pick any folder (for example, your Desktop or Documents).
    - *(Don't double-click the `.exe` from inside the zip preview window — extract it first!)*
 3. **Launch `jumplab.exe`**
    - Open the extracted folder and double-click **`jumplab.exe`**.
@@ -117,7 +117,7 @@ Or on Windows PowerShell: `.\scripts\dev.ps1`
 
 #### Single-Binary Release Build
 ```powershell
-# Builds web UI, runs drone/audio/Rust tests, compiles release exe, and zips dist/jumplab-v0.9.0-win64.zip
+# Builds web UI, runs drone/audio/Rust tests, compiles release exe, and zips dist/jumplab-v1.0.0-win64.zip
 powershell -ExecutionPolicy Bypass -File .\scripts\release.ps1
 ```
 Or manually on any platform:
@@ -132,8 +132,9 @@ cargo build --release -p syncview-server
 
 ## Customization, FX & Audio
 
-### POV Weapons, Skins & Rocket FX
+### POV Weapons, Skins, JumpHUD Studio & Rocket FX
 Open **Settings** (dock left or right so you can watch the 3D scene update live):
+- **JumpHUD Studio (Speedo, Heighto, Input Keys & Crosshair):** JumpHUD-inspired horizontal speedo + vertical heighto with peak hold (`PK`) for both Soldier and Demoman, live WASD / DUCK / JUMP / M1 / M2 input visualizer (with Demoman sticky charge meter & active sticky pips), 4 one-click presets, direct **Drag HUD** positioning on the viewport, borderless transparency, custom scales/colors, and a pixel-centered customizable crosshair.
 - **Detailed TF2 POV Weapons:** Uses stock Soldier rocket launcher, Original, and Demoman grenade/sticky launcher meshes, hands, and firing poses from local TF2 files (with lightweight geometric fallback).
 - **Weapon Finishes, Sheens & Unusuals:** Apply **Australium**, **Jungle**, **Desert**, **Brushed brass**, **Arctic camo**, or **Tiger stripe** finishes, any of the 7 **Killstreak sheens** (including **Team Shine**), and **Hot / Cool / Isotope** weapon unusuals — all synced to the replay clock even when paused or scrubbed. *(Select Standard TF2 player rendering to inspect skins without a runner cham tint.)*
 - **Independent Trails & Tracers:** Toggle player movement ribbons (**Trails**) independently from aim lines, projectile arcs, and impact marks (**Tracers**) between `10s`, `Full`, and `Off`.

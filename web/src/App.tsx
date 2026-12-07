@@ -63,7 +63,8 @@ import {
   GhostBadgesOverlay,
   ShotCadencePill,
 } from './ui/GhostBadgesOverlay';
-import { formatRunTime, JumpCrosshairOverlay, JumpHud } from './ui/JumpHud';
+import { formatRunTime, HudDragBox, JumpCrosshairOverlay, JumpHud } from './ui/JumpHud';
+import { SpeedoHeighto } from './ui/SpeedoHeighto';
 import { RecapModal } from './ui/RecapModal';
 import { RunLoaderModal } from './ui/RunLoaderModal';
 import {
@@ -72,6 +73,7 @@ import {
   RosterSelectionItem,
 } from './ui/TempusBrowser';
 import { DEFAULT_AUDIO } from './engine/ReplayAudio';
+import { DEFAULT_JUMP_HUD_CONFIG, getHudAnchorStyle } from './engine/JumpHudConfig';
 import { AudioSettings } from './ui/AudioSettings';
 import { SettingsModal } from './ui/SettingsModal';
 import { ShortcutsModal } from './ui/ShortcutsModal';
@@ -150,6 +152,9 @@ const DEFAULT_VIEWER_SETTINGS: ViewerSettings = {
   nametagCompact: false,
   showTimelineHeatmap: true,
   showShotCadenceHud: true,
+  showSpeedoHeighto: true,
+  showInputKeys: true,
+  jumpHud: { ...DEFAULT_JUMP_HUD_CONFIG },
   refSlot: 0,
   slotColors: [...SLOT_CSS_HEX],
   slotModelOverrides: new Array<SlotModelOverride>(MAX_RUN_SLOTS).fill('global'),
@@ -198,6 +203,7 @@ export const App: React.FC = () => {
   const [loaderOpen, setLoaderOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsDockLeft, setSettingsDockLeft] = useState(false);
+  const [hudDragMode, setHudDragMode] = useState(false);
   const [audioMixerOpen, setAudioMixerOpen] = useState(false);
   const [recapOpen, setRecapOpen] = useState(false);
   const [bookmarksOpen, setBookmarksOpen] = useState(false);
@@ -1092,12 +1098,18 @@ export const App: React.FC = () => {
       open={settingsOpen}
       dockLeft={settingsDockLeft}
       onToggleDock={() => setSettingsDockLeft((p) => !p)}
-      onClose={() => setSettingsOpen(false)}
+      onClose={() => {
+        setHudDragMode(false);
+        setSettingsOpen(false);
+      }}
       viewerSettings={viewerSettings}
       onChangeViewerSettings={updateViewerSettings}
+      hudDragMode={hudDragMode}
+      onToggleHudDragMode={setHudDragMode}
       onResetDefaults={() =>
         updateViewerSettings({
           ...DEFAULT_VIEWER_SETTINGS,
+          jumpHud: { ...DEFAULT_JUMP_HUD_CONFIG },
           viewMode: viewerSettings.viewMode,
           povSlot: viewerSettings.povSlot,
           chaseSlot: viewerSettings.chaseSlot,
@@ -1509,7 +1521,48 @@ export const App: React.FC = () => {
               povSlot={viewerSettings.povSlot}
               slotMetas={slotMetas}
               states={hud.states}
+              jumpHud={viewerSettings.jumpHud}
             />
+            {viewerSettings.viewMode === 'pov-ghost' &&
+              viewerSettings.showSpeedoHeighto &&
+              (viewerSettings.jumpHud.speedoPosition === 'default' ||
+                viewerSettings.jumpHud.speedoPosition === 'below-crosshair' ||
+                viewerSettings.jumpHud.speedoPosition === 'above-crosshair') &&
+              (() => {
+                let activeIdx = viewerSettings.povSlot;
+                if (!slotMetas[activeIdx]) {
+                  const found = slotMetas.findIndex((m) => m !== null);
+                  activeIdx = found >= 0 ? found : 0;
+                }
+                const activeTelemetry = hud.telemetry[activeIdx];
+                if (!activeTelemetry?.valid) return null;
+                const jh = viewerSettings.jumpHud;
+                const anchor = jh.speedoPosition === 'default' ? 'below-crosshair' : jh.speedoPosition;
+                return (
+                  <div className="pointer-events-none absolute inset-0 z-20">
+                    <HudDragBox
+                      dragMode={hudDragMode}
+                      label="Speedo"
+                      offsetX={jh.speedoOffsetX}
+                      offsetY={jh.speedoOffsetY}
+                      onDragOffset={(nx, ny) =>
+                        updateViewerSettings({
+                          jumpHud: {
+                            ...jh,
+                            speedoPosition: anchor,
+                            speedoOffsetX: nx,
+                            speedoOffsetY: ny,
+                          },
+                        })
+                      }
+                      className="absolute z-20"
+                      style={getHudAnchorStyle(anchor, jh.speedoOffsetX, jh.speedoOffsetY, jh.speedoScale)}
+                    >
+                      <SpeedoHeighto speedo={activeTelemetry.speedo} variant="pov" config={jh} />
+                    </HudDragBox>
+                  </div>
+                );
+              })()}
             <GhostBadges3DLayer
               renderer={rendererRef.current}
               showNametags={viewerSettings.showNametags}
@@ -1544,6 +1597,10 @@ export const App: React.FC = () => {
                     slotMetas={slotMetas}
                     slotColors={viewerSettings.slotColors}
                     states={hud.states}
+                    telemetry={hud.telemetry}
+                    showSpeedoHeighto={viewerSettings.showSpeedoHeighto}
+                    showInputKeys={viewerSettings.showInputKeys}
+                    jumpHud={viewerSettings.jumpHud}
                     relativeTick={hud.clock.relativeTick}
                     offsets={hud.clock.offsets}
                     tickRate={hud.clock.tickRate}
@@ -1570,12 +1627,14 @@ export const App: React.FC = () => {
                 <GhostBadgesOverlay
                   settings={viewerSettings}
                   onSettings={updateViewerSettings}
+                  hudDragMode={hudDragMode}
                   viewMode={viewerSettings.viewMode}
                   slotMetas={slotMetas}
                   slotColors={viewerSettings.slotColors}
                   slotModelOverrides={viewerSettings.slotModelOverrides}
                   refSlot={activeRefSlot}
                   states={hud.states}
+                  telemetry={hud.telemetry}
                   liveTimeGaps={hud.liveTimeGaps}
                   relativeTick={hud.clock.relativeTick}
                   offsets={hud.clock.offsets}
