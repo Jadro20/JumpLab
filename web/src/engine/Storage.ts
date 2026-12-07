@@ -10,7 +10,7 @@ import type {
   ViewMode,
 } from '../modes/DualPovRenderer';
 
-const SETTINGS_KEY = 'syncview.viewerSettings.v1';
+const SETTINGS_KEY = 'jumplab.viewerSettings.v2';
 const BOOKMARKS_KEY = 'syncview.bookmarks.v1';
 
 export interface JumpBookmark {
@@ -96,6 +96,9 @@ export function loadSavedViewerSettings(): Partial<ViewerSettings> {
     if (typeof parsed.ghostProjectileOpacity === 'number') {
       out.ghostProjectileOpacity = Math.max(0.0, Math.min(1.0, parsed.ghostProjectileOpacity));
     }
+    if (typeof parsed.refStandardModel === 'boolean') {
+      out.refStandardModel = parsed.refStandardModel;
+    }
     if (parsed.ghostChamsMode) out.ghostChamsMode = parsed.ghostChamsMode;
     if (
       parsed.tf2TeamSkin === 'blu' ||
@@ -122,7 +125,7 @@ export function loadSavedViewerSettings(): Partial<ViewerSettings> {
     if (typeof parsed.weaponSkinsEnabled === 'boolean') out.weaponSkinsEnabled = parsed.weaponSkinsEnabled;
     if (parsed.trailColorMode) out.trailColorMode = parsed.trailColorMode;
     if (typeof parsed.trailWidth === 'number') {
-      out.trailWidth = Math.max(0.5, Math.min(5.0, parsed.trailWidth));
+      out.trailWidth = Math.max(0.3, Math.min(5.0, parsed.trailWidth));
     }
     if (typeof parsed.trailOpacity === 'number') {
       out.trailOpacity = Math.max(0.15, Math.min(1.0, parsed.trailOpacity));
@@ -139,7 +142,7 @@ export function loadSavedViewerSettings(): Partial<ViewerSettings> {
       out.tracerMarkLinger = Math.max(0.25, Math.min(5.0, parsed.tracerMarkLinger));
     }
     if (typeof parsed.tracerWidth === 'number') {
-      out.tracerWidth = Math.max(0.5, Math.min(5.0, parsed.tracerWidth));
+      out.tracerWidth = Math.max(0.3, Math.min(5.0, parsed.tracerWidth));
     }
     if (typeof parsed.tracerOpacity === 'number') {
       out.tracerOpacity = Math.max(0.15, Math.min(1.0, parsed.tracerOpacity));

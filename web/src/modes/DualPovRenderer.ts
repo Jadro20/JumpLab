@@ -145,6 +145,8 @@ export interface ViewerSettings extends WeaponAppearance {
   ghostOpacity: number;
   /** Secondary / Ghost runner rocket, sticky, pipe & smoke opacity multiplier (0.0..1.0) */
   ghostProjectileOpacity: number;
+  /** Keep the current Reference Player (REF) as Standard TF2 while other runners render as Ghosts */
+  refStandardModel: boolean;
   /** Player chams mode (standard opaque TF2, ghost tint, two-pass X-Ray, flat glow, X-Ray + glow) */
   ghostChamsMode: GhostChamsMode;
   /** Authentic TF2 player team skin (`blu`, `red`, or alternating `versus` BLU vs RED) */
@@ -383,11 +385,11 @@ export class DualPovRenderer {
     showSkybox: true,
     showProjectiles: true,
     fullbright: false,
-    enhancedLighting: true,
-    dynamicRocketLights: true,
-    atmosphericFog: true,
-    lightingExposure: 1.12,
-    lightingAmbientLift: 0.16,
+    enhancedLighting: false,
+    dynamicRocketLights: false,
+    atmosphericFog: false,
+    lightingExposure: 1.0,
+    lightingAmbientLift: 0.08,
     soundMuted: false,
     soundVolume: 0.4,
     audioMix: DEFAULT_AUDIO,
@@ -396,22 +398,23 @@ export class DualPovRenderer {
     useTf2Viewmodels: true,
     showGhostInDual: true,
     povSlot: 0,
-    ghostOpacity: 0.9,
+    ghostOpacity: 0.78,
     ghostProjectileOpacity: 0.45,
+    refStandardModel: true,
     ghostChamsMode: 'normal',
     tf2TeamSkin: 'blu',
-    ghostTintStrength: 0.22,
+    ghostTintStrength: 0.28,
     ghostRimGlow: 0.72,
     ghostScale: 1.0,
     showCosmetics: true,
     showUnusuals: true,
-    trailMode: '10s',
-    tracerMode: '10s',
+    trailMode: 'none',
+    tracerMode: 'none',
     weaponFinish: 'stock',
     weaponSkinsEnabled: true, weaponSheen: 'off', weaponUnusual: 'off',
     trailColorMode: 'speed',
-    trailWidth: 1.0,
-    trailOpacity: 0.85,
+    trailWidth: 0.6,
+    trailOpacity: 0.8,
     trailXRay: false,
     showAimLines: true,
     showRocketTrails: true,
@@ -419,9 +422,9 @@ export class DualPovRenderer {
     explosionMarkStyle: 'cross',
     tracerLeadOnly: true,
     tracerMarkLinger: 1.5,
-    tracerWidth: 1.0,
-    tracerOpacity: 0.75,
-    explosionMarkScale: 1.0,
+    tracerWidth: 0.6,
+    tracerOpacity: 0.7,
+    explosionMarkScale: 0.8,
     tracersXRay: false,
     projectileScale: 1.0,
     useTf2Projectiles: true,
@@ -446,9 +449,9 @@ export class DualPovRenderer {
     refSlot: 0,
     slotColors: [...SLOT_CSS_HEX],
     slotModelOverrides: new Array<SlotModelOverride>(MAX_RUN_SLOTS).fill('global'),
-    sharedCameraMode: 'freecam',
+    sharedCameraMode: 'drone',
     chaseSlot: 0,
-    droneVersion: 'v2',
+    droneVersion: 'v3',
     droneV3Overrides: {},
     droneSections: {},
     showDroneV3Path: false,
@@ -722,6 +725,16 @@ export class DualPovRenderer {
   } {
     const ov = this.settings.slotModelOverrides[slotIndex] ?? 'global';
     if (ov === 'global') {
+      if (
+        this.settings.refStandardModel &&
+        this.settings.ghostChamsMode === 'normal' &&
+        slotIndex === this.getEffectiveRefSlot()
+      ) {
+        return {
+          modelStyle: this.settings.ghostModelStyle,
+          chamsMode: 'standard',
+        };
+      }
       return {
         modelStyle: this.settings.ghostModelStyle,
         chamsMode: this.settings.ghostChamsMode,
@@ -731,6 +744,22 @@ export class DualPovRenderer {
       return { modelStyle: 'silhouette', chamsMode: 'normal' };
     }
     return { modelStyle: 'tf2', chamsMode: ov };
+  }
+
+  private refreshAllSlotModelStyles(): void {
+    for (let i = 0; i < this.slots.length; i++) {
+      const slot = this.slots[i];
+      if (!slot.track) continue;
+      const { modelStyle, chamsMode } = this.resolveSlotModelConfig(i);
+      slot.ghost.setModelStyle(modelStyle);
+      slot.ghost.setChamsConfig({
+        mode: chamsMode,
+        tintStrength: this.settings.ghostTintStrength,
+        rimGlow: this.settings.ghostRimGlow,
+        scale: this.settings.ghostScale,
+      });
+      slot.proj.setStandardStyle(chamsMode === 'standard');
+    }
   }
 
   private ensureDronePlanForActiveSlot(): void {
@@ -1643,6 +1672,7 @@ export class DualPovRenderer {
     }
 
     this.recomputeCheckpointSplits();
+    this.refreshAllSlotModelStyles();
     this.clock.setTrackList(this.slots.map((s) => s.track));
     if (this.settings.viewMode === 'shared-world' && this.settings.sharedCameraMode === 'drone') {
       this.liveDroneFallback.reset();

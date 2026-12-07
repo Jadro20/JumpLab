@@ -392,7 +392,7 @@ export class ShotMarksRenderer {
     }
     this.group.visible = true;
 
-    const tw = Math.max(0.4, Math.min(6.0, cfg.tracerWidth));
+    const tw = Math.max(0.3, Math.min(6.0, cfg.tracerWidth));
     const to = Math.max(0.1, Math.min(1.0, cfg.tracerOpacity));
     const ms = Math.max(0.4, Math.min(5.0, cfg.markScale));
     const boostMult = cfg.distanceBoost ? Math.sqrt(tw) : 0.0;

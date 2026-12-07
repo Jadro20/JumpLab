@@ -89,11 +89,11 @@ const DEFAULT_VIEWER_SETTINGS: ViewerSettings = {
   showSkybox: true,
   showProjectiles: true,
   fullbright: false,
-  enhancedLighting: true,
-  dynamicRocketLights: true,
-  atmosphericFog: true,
-  lightingExposure: 1.12,
-  lightingAmbientLift: 0.16,
+  enhancedLighting: false,
+  dynamicRocketLights: false,
+  atmosphericFog: false,
+  lightingExposure: 1.0,
+  lightingAmbientLift: 0.08,
   soundMuted: false,
   soundVolume: 0.4,
   audioMix: DEFAULT_AUDIO,
@@ -102,22 +102,23 @@ const DEFAULT_VIEWER_SETTINGS: ViewerSettings = {
   useTf2Viewmodels: true,
   showGhostInDual: true,
   povSlot: 0,
-  ghostOpacity: 0.9,
+  ghostOpacity: 0.78,
   ghostProjectileOpacity: 0.45,
+  refStandardModel: true,
   ghostChamsMode: 'normal',
   tf2TeamSkin: 'blu',
-  ghostTintStrength: 0.22,
+  ghostTintStrength: 0.28,
   ghostRimGlow: 0.72,
   ghostScale: 1.0,
   showCosmetics: true,
   showUnusuals: true,
-  trailMode: '10s',
-    tracerMode: '10s',
+  trailMode: 'none',
+  tracerMode: 'none',
   weaponFinish: 'stock',
   weaponSkinsEnabled: true, weaponSheen: 'off', weaponUnusual: 'off',
   trailColorMode: 'speed',
-  trailWidth: 1.0,
-  trailOpacity: 0.85,
+  trailWidth: 0.6,
+  trailOpacity: 0.8,
   trailXRay: false,
   showAimLines: true,
   showRocketTrails: true,
@@ -125,9 +126,9 @@ const DEFAULT_VIEWER_SETTINGS: ViewerSettings = {
   explosionMarkStyle: 'cross',
   tracerLeadOnly: true,
   tracerMarkLinger: 1.5,
-  tracerWidth: 1.0,
-  tracerOpacity: 0.75,
-  explosionMarkScale: 1.0,
+  tracerWidth: 0.6,
+  tracerOpacity: 0.7,
+  explosionMarkScale: 0.8,
   tracersXRay: false,
   projectileScale: 1.0,
   useTf2Projectiles: true,
@@ -152,9 +153,9 @@ const DEFAULT_VIEWER_SETTINGS: ViewerSettings = {
   refSlot: 0,
   slotColors: [...SLOT_CSS_HEX],
   slotModelOverrides: new Array<SlotModelOverride>(MAX_RUN_SLOTS).fill('global'),
-  sharedCameraMode: 'freecam',
+  sharedCameraMode: 'drone',
   chaseSlot: 0,
-  droneVersion: 'v2',
+  droneVersion: 'v3',
   droneV3Overrides: {},
   droneSections: {},
   showDroneV3Path: false,
@@ -1094,6 +1095,17 @@ export const App: React.FC = () => {
       onClose={() => setSettingsOpen(false)}
       viewerSettings={viewerSettings}
       onChangeViewerSettings={updateViewerSettings}
+      onResetDefaults={() =>
+        updateViewerSettings({
+          ...DEFAULT_VIEWER_SETTINGS,
+          viewMode: viewerSettings.viewMode,
+          povSlot: viewerSettings.povSlot,
+          chaseSlot: viewerSettings.chaseSlot,
+          refSlot: viewerSettings.refSlot,
+          slotColors: [...SLOT_CSS_HEX],
+          slotModelOverrides: new Array<SlotModelOverride>(MAX_RUN_SLOTS).fill('global'),
+        })
+      }
       slotMetas={slotMetas}
       refSlot={activeRefSlot}
     />
@@ -1212,8 +1224,10 @@ export const App: React.FC = () => {
             type="button"
             title={
               viewerSettings.ghostChamsMode === 'standard'
-                ? 'Authentic Standard TF2 Models (click to switch to Ghost/Chams)'
-                : 'Ghost/Chams Shading (click to switch to Authentic Standard TF2 Models for cinematics)'
+                ? 'All Runners = Standard TF2 Models (click to switch others to Ghosts)'
+                : viewerSettings.refStandardModel && viewerSettings.ghostChamsMode === 'normal'
+                  ? 'REF = Standard TF2, Others = Ghosts (click to render all runners as Standard TF2)'
+                  : 'Ghost/Chams Shading (click to switch all runners to Standard TF2 Models)'
             }
             onClick={() =>
               updateViewerSettings({

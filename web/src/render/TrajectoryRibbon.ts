@@ -176,7 +176,7 @@ export class TrajectoryRibbon {
   }
 
   setStyle(cfg: TrailStyleConfig): void {
-    const w = Math.max(0.4, Math.min(6.0, cfg.widthScale));
+    const w = Math.max(0.3, Math.min(6.0, cfg.widthScale));
     this.material.uniforms.uHalfWidth.value = 1.8 * w;
     this.material.uniforms.uDistBoost.value = cfg.distanceBoost ? 0.0016 * Math.sqrt(w) : 0.0;
     this.material.uniforms.uOpacity.value = Math.max(0.1, Math.min(1.0, cfg.opacity));

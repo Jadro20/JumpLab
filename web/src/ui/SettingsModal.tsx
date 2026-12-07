@@ -34,6 +34,7 @@ interface SettingsModalProps {
   onToggleDock?: () => void;
   viewerSettings: ViewerSettings;
   onChangeViewerSettings: (partial: Partial<ViewerSettings>) => void;
+  onResetDefaults?: () => void;
   slotMetas?: (RunMetadata | null)[];
   refSlot?: number;
 }
@@ -54,6 +55,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onToggleDock,
   viewerSettings,
   onChangeViewerSettings,
+  onResetDefaults,
   slotMetas = [],
   refSlot = 0,
 }) => {
@@ -113,15 +115,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       data-hud-panel="settings-drawer"
       className="pointer-events-auto flex h-full w-[min(376px,85vw)] flex-col overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950/96 shadow-2xl backdrop-blur-md"
     >
-      <div className="flex shrink-0 items-center justify-between border-b border-zinc-800 px-4 py-3">
-        <h2 className="text-sm font-semibold text-zinc-100">Viewer & Server Settings</h2>
-        <button
-          type="button"
-          className="ml-auto mr-3 text-xs text-cyan-300 hover:text-cyan-200"
-          onClick={toggleDock}
-        >
-          Dock {dockLeft ? 'right' : 'left'}
-        </button>
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-zinc-800 px-4 py-3">
+        <h2 className="text-sm font-semibold text-zinc-100">Viewer &amp; Server Settings</h2>
+        <div className="ml-auto flex items-center gap-2.5">
+          {onResetDefaults && (
+            <button
+              type="button"
+              title="Reset all visual, lighting, trail, and drone settings to clean defaults"
+              className="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[11px] text-zinc-300 hover:border-amber-500/50 hover:text-amber-200"
+              onClick={onResetDefaults}
+            >
+              Reset Defaults
+            </button>
+          )}
+          <button
+            type="button"
+            className="text-xs text-cyan-300 hover:text-cyan-200"
+            onClick={toggleDock}
+          >
+            Dock {dockLeft ? 'right' : 'left'}
+          </button>
+        </div>
         <button
           type="button"
           aria-label="Close settings"
@@ -227,16 +241,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onClick={() =>
                       onChangeViewerSettings({
                         ghostChamsMode: 'normal',
-                        ghostTintStrength: 0.22,
+                        refStandardModel: true,
+                        ghostTintStrength: 0.28,
                         ghostRimGlow: 0.72,
-                        ghostOpacity: 0.9,
+                        ghostOpacity: 0.78,
                         ghostScale: 1.0,
-                        trailWidth: 1.0,
-                        trailOpacity: 0.85,
+                        trailWidth: 0.6,
+                        trailOpacity: 0.8,
                         trailXRay: false,
-                        tracerWidth: 1.0,
-                        tracerOpacity: 0.75,
-                        explosionMarkScale: 1.0,
+                        tracerWidth: 0.6,
+                        tracerOpacity: 0.7,
+                        explosionMarkScale: 0.8,
                         tracersXRay: false,
                         projectileScale: 1.0,
                         distanceThicknessBoost: true,
@@ -483,11 +498,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      const next: SlotModelOverride[] = Array.from(
-                        { length: MAX_RUN_SLOTS },
-                        (_, i) => (i === refSlot ? 'standard' : 'normal'),
-                      );
-                      onChangeViewerSettings({ slotModelOverrides: next });
+                      onChangeViewerSettings({
+                        ghostChamsMode: 'normal',
+                        refStandardModel: true,
+                        slotModelOverrides: new Array<SlotModelOverride>(MAX_RUN_SLOTS).fill('global'),
+                      });
                     }}
                     className="rounded border border-emerald-500/50 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 hover:bg-emerald-500/25"
                   >
@@ -513,6 +528,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </button>
                 </div>
               </div>
+
+              <label className="flex items-center gap-2 cursor-pointer text-[11px] text-zinc-300">
+                <input
+                  type="checkbox"
+                  checked={viewerSettings.refStandardModel}
+                  onChange={(e) =>
+                    onChangeViewerSettings({ refStandardModel: e.target.checked })
+                  }
+                />
+                <span>
+                  Keep <strong className="text-amber-300">REF</strong> runner as Standard TF2 model (other runners render as Ghosts)
+                </span>
+              </label>
 
               <div className="grid max-h-52 grid-cols-1 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2">
                 {Array.from({ length: MAX_RUN_SLOTS }, (_, idx) => idx)
@@ -1342,7 +1370,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
                 <input
                   type="range"
-                  min={0.5}
+                  min={0.3}
                   max={5.0}
                   step={0.1}
                   value={viewerSettings.trailWidth}
@@ -1380,7 +1408,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
                 <input
                   type="range"
-                  min={0.5}
+                  min={0.3}
                   max={5.0}
                   step={0.1}
                   value={viewerSettings.tracerWidth}

@@ -70,6 +70,44 @@ async fn shutdown_signal() {
     }
 }
 
+#[cfg(any(not(debug_assertions), feature = "embed-web"))]
+fn open_in_browser(url: &str) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::Command;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        // 1. Native Windows ShellExecute via url.dll — reliably opens & focuses
+        //    Microsoft Edge (including Startup Boost), Chrome, and Firefox without flashing cmd.exe.
+        if let Ok(mut child) = Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", url])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+        {
+            let _ = child.try_wait();
+            return Ok(());
+        }
+
+        // 2. Fallback to `open::that_detached` (cmd /C start).
+        if open::that_detached(url).is_ok() {
+            return Ok(());
+        }
+
+        // 3. Final Windows fallback via Explorer's shell handler.
+        if Command::new("explorer.exe").arg(url).spawn().is_ok() {
+            return Ok(());
+        }
+
+        Err(format!("Failed to launch default browser for {url}"))
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        open::that_detached(url).map_err(|err| format!("{err}"))
+    }
+}
+
 async fn is_syncview_running_on(port: u16) -> bool {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let probe = async {
@@ -123,7 +161,12 @@ async fn main() -> anyhow::Result<()> {
                     info!(
                         "JumpLab is already running at {existing_url} — opening browser."
                     );
-                    let _ = open::that(&existing_url);
+                    let open_target = existing_url.clone();
+                    if let Ok(Err(e)) =
+                        tokio::task::spawn_blocking(move || open_in_browser(&open_target)).await
+                    {
+                        warn!("Could not auto-open browser ({e}). Open {existing_url} manually.");
+                    }
                     return Ok(());
                 }
                 anyhow::bail!(
@@ -190,13 +233,28 @@ async fn main() -> anyhow::Result<()> {
     println!();
     info!("JumpLab Local Server listening on {url} (Press Ctrl+C to stop)");
 
-    // In release / embedded single-binary mode, automatically open the user's browser!
+    // In release / embedded single-binary mode, wait until the local server is accepting
+    // requests and then open the user's default browser reliably (including Microsoft Edge).
     #[cfg(any(not(debug_assertions), feature = "embed-web"))]
     if !no_open {
         let open_url = url.clone();
         tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            let _ = open::that(open_url);
+            for _ in 0..40 {
+                if is_syncview_running_on(port).await {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            let target = open_url.clone();
+            match tokio::task::spawn_blocking(move || open_in_browser(&target)).await {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => {
+                    warn!("Could not auto-open browser ({e}). Open {open_url} manually.");
+                }
+                Err(e) => {
+                    warn!("Browser launcher task failed ({e}). Open {open_url} manually.");
+                }
+            }
         });
     }
     #[cfg(not(any(not(debug_assertions), feature = "embed-web")))]
