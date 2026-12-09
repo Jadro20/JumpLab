@@ -44,9 +44,12 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
     ],
   },
   {
-    title: 'Keyframes & Navigation',
+    title: 'Sync Lab & Navigation',
     items: [
-      { keys: ['S'], description: 'Sync all runners to current 3D position (outside Free-Cam)' },
+      { keys: ['S'], description: 'Sync all unlocked runners to current 3D position (outside Free-Cam)' },
+      { keys: ['Y'], description: 'Toggle Sync Lab (per-runner offset sliders & 3D player click)' },
+      { keys: ['[', ']'], description: 'Nudge selected Sync Lab runner -1 / +1 tick (Shift: ±10t)' },
+      { keys: ['Shift+R'], description: 'Replay from pinned Strat Start (T₀)' },
       { keys: ['K'], description: 'Add Free-Cam spline keyframe at current tick' },
       { keys: ['B'], description: 'Open / close Jump & Camera Bookmarks' },
       { keys: ['?'], description: 'Open / close Keyboard Shortcuts' },

@@ -12,16 +12,20 @@ import {
   Rewind,
   SkipBack,
   SkipForward,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { CameraKeyframe } from '../engine/CameraPath';
 import { ClockStateSnapshot, MasterTickClock } from '../engine/MasterClock';
+import { RunMetadata } from '../engine/RunTrack';
 import {
   CheckpointSplitRow,
   RunComparisonAnalysis,
   RunSummaryStats,
 } from '../engine/RunAnalytics';
+import { StratSplitEntry } from '../modes/DualPovRenderer';
 import { SLOT_CSS_HEX } from '../render/GhostPlayer';
 import { formatRunTime } from './JumpHud';
+import { SyncLabDrawer } from './SyncLabDrawer';
 
 const SPEED_PRESETS = [0.05, 0.1, 0.25, 0.5, 1, 1.5, 2, 4];
 
@@ -41,6 +45,31 @@ interface TransportDeckProps {
   onSyncHere: () => void;
   onSyncCheckpoint: (cpIndex: number) => void;
   onResetSync: () => void;
+  // Sync Lab props
+  slotMetas: (RunMetadata | null)[];
+  syncLabOpen: boolean;
+  onToggleSyncLab: () => void;
+  selectedSyncSlot: number | null;
+  lockedSyncSlots: number[];
+  syncAnchorOffsets: number[];
+  syncLabDimOthers: boolean;
+  stratStartTick: number | null;
+  stratSplits: StratSplitEntry[] | null;
+  onSelectSyncSlot: (slotIndex: number) => void;
+  onSetSlotOffset: (slotIndex: number, offsetTicks: number) => void;
+  onNudgeSlotOffset: (slotIndex: number, deltaTicks: number) => void;
+  onToggleLockSlot: (slotIndex: number) => void;
+  onUnlockAllSlots: () => void;
+  onSoloSyncSlot: (slotIndex: number) => void;
+  onFocusSlotCamera: (slotIndex: number) => void;
+  onRecenterSyncAnchors: () => void;
+  onToggleSyncLabDimOthers: () => void;
+  onPinStratStart: () => void;
+  onClearStratStart: () => void;
+  onReplayStratStart: () => void;
+  onLoopStrat: () => void;
+  onMeasureStratSplit: () => void;
+  onClearStratSplits: () => void;
 }
 
 export const TransportDeck: React.FC<TransportDeckProps> = ({
@@ -59,10 +88,35 @@ export const TransportDeck: React.FC<TransportDeckProps> = ({
   onSyncHere,
   onSyncCheckpoint,
   onResetSync,
+  slotMetas,
+  syncLabOpen,
+  onToggleSyncLab,
+  selectedSyncSlot,
+  lockedSyncSlots,
+  syncAnchorOffsets,
+  syncLabDimOthers,
+  stratStartTick,
+  stratSplits,
+  onSelectSyncSlot,
+  onSetSlotOffset,
+  onNudgeSlotOffset,
+  onToggleLockSlot,
+  onUnlockAllSlots,
+  onSoloSyncSlot,
+  onFocusSlotCamera,
+  onRecenterSyncAnchors,
+  onToggleSyncLabDimOthers,
+  onPinStratStart,
+  onClearStratStart,
+  onReplayStratStart,
+  onLoopStrat,
+  onMeasureStratSplit,
+  onClearStratSplits,
 }) => {
   const [jumpInput, setJumpInput] = useState('');
 
-  const hasNonZeroOffset = snap.offsets.some((o) => o !== 0);
+  const nonZeroOffsetCount = snap.offsets.filter((o) => o !== 0).length;
+  const hasNonZeroOffset = nonZeroOffsetCount > 0;
 
   // Determine which checkpoint REF is currently in (for helpful dropdown placeholder)
   let currentCpLabel: string | null = null;
@@ -83,6 +137,8 @@ export const TransportDeck: React.FC<TransportDeckProps> = ({
     snap.loopA !== null && snap.loopB !== null ? Math.max(snap.loopA, snap.loopB) : snap.loopB;
   const loopLeftPct = loopLo !== null ? ((loopLo - snap.minRelativeTick) / span) * 100 : null;
   const loopRightPct = loopHi !== null ? ((loopHi - snap.minRelativeTick) / span) * 100 : null;
+  const stratStartPct =
+    stratStartTick !== null ? ((stratStartTick - snap.minRelativeTick) / span) * 100 : null;
 
   const handleJumpSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -109,6 +165,38 @@ export const TransportDeck: React.FC<TransportDeckProps> = ({
 
   return (
     <div className="relative z-30 shrink-0 border-t border-zinc-800 bg-zinc-950/95 px-3 py-2 text-xs text-zinc-200">
+      {/* Expandable Multi-Runner Sync Lab Drawer */}
+      {syncLabOpen && activeSlotCount >= 2 && (
+        <SyncLabDrawer
+          snap={snap}
+          slotMetas={slotMetas}
+          slotColors={slotColors}
+          refSlot={refSlot}
+          selectedSlot={selectedSyncSlot}
+          lockedSlots={lockedSyncSlots}
+          anchorOffsets={syncAnchorOffsets}
+          dimOthers={syncLabDimOthers}
+          stratStartTick={stratStartTick}
+          stratSplits={stratSplits}
+          onSelectSlot={onSelectSyncSlot}
+          onSetSlotOffset={onSetSlotOffset}
+          onNudgeSlotOffset={onNudgeSlotOffset}
+          onToggleLockSlot={onToggleLockSlot}
+          onUnlockAll={onUnlockAllSlots}
+          onSoloSyncSlot={onSoloSyncSlot}
+          onFocusSlotCamera={onFocusSlotCamera}
+          onRecenterAnchors={onRecenterSyncAnchors}
+          onToggleDimOthers={onToggleSyncLabDimOthers}
+          onPinStratStart={onPinStratStart}
+          onClearStratStart={onClearStratStart}
+          onReplayStratStart={onReplayStratStart}
+          onLoopStrat={onLoopStrat}
+          onMeasureStratSplit={onMeasureStratSplit}
+          onClearStratSplits={onClearStratSplits}
+          onClose={onToggleSyncLab}
+        />
+      )}
+
       {/* Timeline Scrubber */}
       <div className="relative mb-1.5 flex items-center gap-2.5">
         <span className="w-16 text-right font-mono text-[11px] text-amber-400 tabular-nums">
@@ -166,6 +254,15 @@ export const TransportDeck: React.FC<TransportDeckProps> = ({
                 className="absolute inset-y-0 w-0.5 bg-white/85"
                 style={{ left: `${zeroPct}%` }}
                 title="Run Start (t = 0)"
+              />
+            )}
+
+            {/* Pinned Strat Start (T0) marker */}
+            {stratStartPct !== null && stratStartPct >= 0 && stratStartPct <= 100 && (
+              <div
+                className="pointer-events-none absolute inset-y-0 w-[2.5px] bg-cyan-400 shadow-[0_0_6px_rgba(34,211,238,0.9)]"
+                style={{ left: `${stratStartPct}%` }}
+                title={`Strat Start T₀ (${formatRunTime((stratStartTick ?? 0) / snap.tickRate)})`}
               />
             )}
 
@@ -405,17 +502,41 @@ export const TransportDeck: React.FC<TransportDeckProps> = ({
             </div>
           )}
 
-          {/* 1-Click Sync Runners Here (S) */}
+          {/* 1-Click Sync Runners Here (S) + Sync Lab Toggle (Y) */}
           {activeSlotCount >= 2 && (
-            <button
-              type="button"
-              title="Snap all runners to the current runner's exact 3D position (S)"
-              onClick={onSyncHere}
-              className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-cyan-500/40 bg-cyan-500/15 px-1.5 py-1 text-[11px] font-semibold text-cyan-300 hover:bg-cyan-500/25 transition"
-            >
-              <Crosshair className="h-3.5 w-3.5" />
-              <span>Sync Here</span>
-            </button>
+            <>
+              <button
+                type="button"
+                title="Snap all unlocked runners to the current runner's exact 3D position (S)"
+                onClick={onSyncHere}
+                className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-cyan-500/40 bg-cyan-500/15 px-1.5 py-1 text-[11px] font-semibold text-cyan-300 hover:bg-cyan-500/25 transition"
+              >
+                <Crosshair className="h-3.5 w-3.5" />
+                <span>Sync Here</span>
+              </button>
+
+              <button
+                type="button"
+                data-sync-lab-toggle="true"
+                title="Open Sync Lab: per-runner offset sliders, click-to-select players in 3D, and Strat Split verifier (Y)"
+                onClick={onToggleSyncLab}
+                className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded border px-1.5 py-1 text-[11px] font-semibold transition ${
+                  syncLabOpen
+                    ? 'border-cyan-400 bg-cyan-500/30 text-cyan-100 shadow-[0_0_10px_rgba(34,211,238,0.25)]'
+                    : hasNonZeroOffset
+                      ? 'border-cyan-500/40 bg-zinc-900 text-cyan-300 hover:bg-zinc-800'
+                      : 'border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800 hover:text-white'
+                }`}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                <span>Sync Lab</span>
+                {nonZeroOffsetCount > 0 && (
+                  <span className="rounded bg-cyan-500/25 px-1 text-[9px] font-bold text-cyan-200 tabular-nums">
+                    {nonZeroOffsetCount}
+                  </span>
+                )}
+              </button>
+            </>
           )}
 
           {/* Reset Sync Offsets */}
@@ -477,62 +598,6 @@ export const TransportDeck: React.FC<TransportDeckProps> = ({
               }`}
             >
               <Repeat className="h-3.5 w-3.5" />
-            </button>
-          </div>
-
-          {/* Run B Tick Offset */}
-          <div className="flex items-center gap-1 rounded border border-zinc-800 bg-zinc-900/70 px-1.5 py-0.5 tabular-nums">
-            <span className="text-[10px] font-medium text-sky-400 mr-0.5">B Δt</span>
-            <button
-              type="button"
-              onClick={() => {
-                clock.offsetB -= 10;
-                onClockMutated();
-              }}
-              className="rounded px-1 py-0.5 text-[10px] text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-            >
-              -10
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                clock.offsetB -= 1;
-                onClockMutated();
-              }}
-              className="rounded px-1 py-0.5 text-[10px] text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-            >
-              -1
-            </button>
-            <button
-              type="button"
-              title="Click to reset offset to 0"
-              onClick={() => {
-                clock.offsetB = 0;
-                onClockMutated();
-              }}
-              className="min-w-[34px] text-center font-mono text-[11px] font-semibold text-zinc-100 hover:text-amber-400"
-            >
-              {snap.offsetB >= 0 ? `+${snap.offsetB}` : snap.offsetB}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                clock.offsetB += 1;
-                onClockMutated();
-              }}
-              className="rounded px-1 py-0.5 text-[10px] text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-            >
-              +1
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                clock.offsetB += 10;
-                onClockMutated();
-              }}
-              className="rounded px-1 py-0.5 text-[10px] text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-            >
-              +10
             </button>
           </div>
         </div>

@@ -2,6 +2,22 @@
 
 All notable changes to **JumpLab** will be documented in this file.
 
+## [1.1.0] - 2026-12-09
+
+Introduces **Sync Lab** — JumpLab's opt-in multi-runner strat alignment & route speed verifier — along with responsive container-aware viewport resizing and refreshed showcase documentation.
+
+### Added
+- **Sync Lab (`Y` / `Sync Lab` button next to `Sync Here`)**:
+  - **Per-Runner Centered Fine-Tune Sliders**: Expandable bottom drawer giving every loaded runner their own offset slider with selectable precision windows (`±2s`, `±5s`, `±15s`, `Full`), anchor baseline ticks, **`Center`** recentering, mouse-wheel scrubbing, `-10 / -1 / +1 / +10` nudgers, and inline exact-tick editing.
+  - **3D Click-to-Select Players & Focus Dimming**: Click directly on any runner's 3D body (across Shared Race, POV + Ghost, and Dual POV) or their floating 3D nametag to select and auto-scroll to their lane, with a glowing cyan highlight ring and optional **`Dim Others`** focus mode.
+  - **Per-Runner Lock, Solo Sync & Camera Focus**: Lock aligned runners so subsequent `Sync Here` / `Checkpoint Sync` / `Reset Sync` actions leave them untouched; spatially sync a single runner or jump the camera to inspect them up close.
+  - **Keyboard Nudging**: Tap `[` / `]` (`±1t`) or `Shift+[` / `Shift+]` (`±10t`) while watching the 3D scene to dial in exact takeoffs and prespeeds.
+  - **Strat Start (`T₀`) & Route Split Verifier**: Automatically pins `T₀` (cyan timeline marker) on `Sync Here` / `Checkpoint Sync` (or manually via **`Pin Start (T₀)`**), with **`Replay T₀`** (`Shift+R`), **`Loop Strat`** (`T₀ → Now`), and **`Measure Split`** showing exact per-runner elapsed times and tick/ms deltas vs `REF` (`-0.03s (-2t)` faster / `+0.82s (+55t)` slower).
+- **Updated Feature Showcase**: Refreshed `README.md` with 6 widescreen v1.1.0 screenshots spotlighting Sync Lab, 1440p/4K Video Export Studio, Auto Drone v3 & Rocket POV, JumpHUD Studio, Dual POV, and Multi-Runner Shared Race.
+
+### Fixed
+- **Container-Aware WebGL Resizing (`ResizeObserver`)**: Added `ResizeObserver` + same-frame backing-buffer sync in `DualPovRenderer` and `GhostBadges3DLayer` so opening/closing Sync Lab (or any docked panel height change) keeps 1:1 undistorted proportions instead of stretching the canvas vertically.
+
 ## [1.0.0] - 2026-12-07
 
 First full **1.0.0** release of **JumpLab** — featuring JumpHUD-inspired Speedo & Heighto telemetry, Demoman input keys, full HUD customization with live viewport dragging, pixel-centered crosshairs, and Cow Mangler / projectile orientation fixes.

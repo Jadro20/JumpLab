@@ -19,7 +19,7 @@ try {
         }
     }
 
-    $version = "1.0.0"
+    $version = "1.1.0"
     $cargoTomlPath = Join-Path $repoRoot "Cargo.toml"
     if (Test-Path $cargoTomlPath) {
         $cargoToml = Get-Content -Path $cargoTomlPath -Raw

@@ -57,6 +57,7 @@ import {
   computeRunStats,
   findRecentShotEvent,
   findSpatialMatchRelTick,
+  findSpatialMatchWithDistance,
   lookupTimeGapSec,
   RunComparisonAnalysis,
   RunSummaryStats,
@@ -315,6 +316,23 @@ export interface AnalyticsSnapshot {
   checkpointSplits: CheckpointSplitRow[];
 }
 
+export interface StratSplitEntry {
+  slotIndex: number;
+  playerName: string;
+  colorHex: string;
+  isRef: boolean;
+  elapsedSec: number | null;
+  deltaSec: number | null;
+  deltaTicks: number | null;
+  distanceUnits: number | null;
+}
+
+const _pickCapA = new THREE.Vector3();
+const _pickCapB = new THREE.Vector3();
+const _pickOnRay = new THREE.Vector3();
+const _pickOnSeg = new THREE.Vector3();
+const _pickTmp = new THREE.Vector3();
+
 const _eyeThree = new THREE.Vector3();
 const _projVec = new THREE.Vector3();
 const _camForward = new THREE.Vector3();
@@ -528,6 +546,15 @@ export class DualPovRenderer {
   private draggingChase = false;
   private lastMouseX = 0;
   private lastMouseY = 0;
+  private mouseDownX = 0;
+  private mouseDownY = 0;
+
+  // Sync Lab interactive player-picking, focus dimming, and offset locking
+  private syncLabActive = false;
+  private syncLabSelectedSlot: number | null = null;
+  private syncLabDimOthers = false;
+  private lockedOffsetSlots = new Set<number>();
+  private syncSlotSelectListener: ((slotIndex: number) => void) | null = null;
 
   private rafId: number | null = null;
   private lastFrameTime = 0;
@@ -543,6 +570,7 @@ export class DualPovRenderer {
   private hudListener: ((snap: HudFrameSnapshot) => void) | null = null;
   private badgeFrameListener: ((badges: ProjectedGhostBadge[]) => void) | null = null;
   private contextLostListener: ((lost: boolean) => void) | null = null;
+  private resizeObserver: ResizeObserver | null = null;
 
   // Zero-alloc reusable FX config structs
   private smokeCfgBuf: RocketSmokeConfig = {
@@ -629,6 +657,12 @@ export class DualPovRenderer {
     this.initDroneWorker();
     this.attachInputListeners();
     this.resize();
+    if (typeof ResizeObserver !== 'undefined' && this.canvas.parentElement) {
+      this.resizeObserver = new ResizeObserver(() => {
+        if (!this.disposed) this.resize();
+      });
+      this.resizeObserver.observe(this.canvas.parentElement);
+    }
     this.startLoop();
   }
 
@@ -884,6 +918,8 @@ export class DualPovRenderer {
   };
 
   private onCanvasMouseDown = (e: MouseEvent) => {
+    this.mouseDownX = e.clientX;
+    this.mouseDownY = e.clientY;
     if (this.settings.viewMode !== 'shared-world') return;
     if (
       e.button === 0 &&
@@ -902,6 +938,21 @@ export class DualPovRenderer {
   };
 
   private onMouseMove = (e: MouseEvent) => {
+    if (this.syncLabActive && !this.pointerLocked && !this.draggingChase) {
+      const rect = this.canvas.getBoundingClientRect();
+      const inside =
+        e.clientX >= rect.left &&
+        e.clientX <= rect.right &&
+        e.clientY >= rect.top &&
+        e.clientY <= rect.bottom;
+      if (inside) {
+        const hitSlot = this.pickRunnerAtClientPos(e.clientX, e.clientY);
+        this.canvas.style.cursor = hitSlot !== null ? 'pointer' : '';
+      } else if (this.canvas.style.cursor === 'pointer') {
+        this.canvas.style.cursor = '';
+      }
+    }
+
     if (this.settings.viewMode !== 'shared-world') return;
 
     if (this.pointerLocked && this.settings.sharedCameraMode === 'freecam') {
@@ -942,10 +993,22 @@ export class DualPovRenderer {
   };
 
   private onCanvasClick = (e: MouseEvent) => {
+    // Ignore drag-release clicks (e.g. after orbiting chase/drone camera)
+    const dragDist = Math.hypot(e.clientX - this.mouseDownX, e.clientY - this.mouseDownY);
+
+    // Sync Lab click-to-select player works across Shared Race, POV + Ghost, and Dual POV!
+    if (this.syncLabActive && !this.pointerLocked && dragDist < 6) {
+      const hitSlot = this.pickRunnerAtClientPos(e.clientX, e.clientY);
+      if (hitSlot !== null) {
+        this.syncSlotSelectListener?.(hitSlot);
+        return;
+      }
+    }
+
     if (this.settings.viewMode !== 'shared-world') return;
 
     // If trails are visible and not pointer-locked, try click-to-seek on a 3D trajectory ribbon first!
-    if (!this.pointerLocked && this.settings.trailMode !== 'none') {
+    if (!this.pointerLocked && dragDist < 6 && this.settings.trailMode !== 'none') {
       const rect = this.canvas.getBoundingClientRect();
       _ndc.set(
         ((e.clientX - rect.left) / rect.width) * 2 - 1,
@@ -1300,8 +1363,254 @@ export class DualPovRenderer {
   }
 
   /**
-   * Spatially aligns every other loaded runner right beside the currently watched runner's
-   * exact 3D position ("Sync Runners Here"), keeping REF's offset at 0.
+   * Raycasts against every visible runner's 3D body capsule at a browser client position.
+   * Works across Shared Race, POV + Ghost, and Dual POV (side-by-side & stacked).
+   */
+  pickRunnerAtClientPos(clientX: number, clientY: number): number | null {
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const localX = clientX - rect.left;
+    const localY = clientY - rect.top;
+    if (localX < 0 || localY < 0 || localX > rect.width || localY > rect.height) return null;
+
+    this.renderer.getSize(_sizeVec);
+    const fullW = Math.max(1, Math.floor(_sizeVec.x));
+    const fullH = Math.max(1, Math.floor(_sizeVec.y));
+    const px = (localX / rect.width) * fullW;
+    // Convert CSS top-down Y to WebGL bottom-up Y so it matches fitAspect() rects
+    const pyBottom = fullH - (localY / rect.height) * fullH;
+
+    let activeCam: THREE.PerspectiveCamera = this.worldCamera;
+    let vpX = 0;
+    let vpY = 0;
+    let vpW = fullW;
+    let vpH = fullH;
+    let excludeSlot = -1;
+
+    if (this.settings.viewMode === 'pov-ghost') {
+      const r = this.fitAspect(0, 0, fullW, fullH);
+      if (px < r.x || px > r.x + r.w || pyBottom < r.y || pyBottom > r.y + r.h) return null;
+      activeCam = this.cameraA;
+      vpX = r.x;
+      vpY = r.y;
+      vpW = r.w;
+      vpH = r.h;
+      let povIdx = this.settings.povSlot;
+      if (!this.slots[povIdx]?.track) {
+        const found = this.slots.findIndex((s) => s.track !== null);
+        povIdx = found >= 0 ? found : 0;
+      }
+      excludeSlot = povIdx;
+    } else if (this.settings.viewMode === 'dual-pov') {
+      const sideBySide = this.settings.layout === 'side-by-side';
+      const paneA = sideBySide
+        ? this.fitAspect(0, 0, Math.floor(fullW / 2), fullH)
+        : this.fitAspect(0, Math.floor(fullH / 2), fullW, Math.ceil(fullH / 2));
+      const paneB = sideBySide
+        ? this.fitAspect(Math.floor(fullW / 2), 0, Math.ceil(fullW / 2), fullH)
+        : this.fitAspect(0, 0, fullW, Math.floor(fullH / 2));
+
+      if (px >= paneA.x && px <= paneA.x + paneA.w && pyBottom >= paneA.y && pyBottom <= paneA.y + paneA.h) {
+        activeCam = this.cameraA;
+        vpX = paneA.x;
+        vpY = paneA.y;
+        vpW = paneA.w;
+        vpH = paneA.h;
+        excludeSlot = 0;
+      } else if (px >= paneB.x && px <= paneB.x + paneB.w && pyBottom >= paneB.y && pyBottom <= paneB.y + paneB.h) {
+        activeCam = this.cameraB;
+        vpX = paneB.x;
+        vpY = paneB.y;
+        vpW = paneB.w;
+        vpH = paneB.h;
+        excludeSlot = 1;
+      } else {
+        return null;
+      }
+    }
+
+    const ndcX = ((px - vpX) / Math.max(1, vpW)) * 2 - 1;
+    const ndcY = ((pyBottom - vpY) / Math.max(1, vpH)) * 2 - 1;
+    _ndc.set(ndcX, ndcY);
+    _raycaster.setFromCamera(_ndc, activeCam);
+
+    let bestSlot: number | null = null;
+    let bestRayDist = Infinity;
+
+    for (let i = 0; i < this.slots.length; i++) {
+      if (i === excludeSlot) continue;
+      const slot = this.slots[i];
+      if (!slot.track || !slot.sample.valid) continue;
+      const s = slot.sample;
+      const ducking = (s.flags & 2) !== 0;
+      sourceToThree(s.originX, s.originY, s.originZ + 10, _pickCapA);
+      sourceToThree(s.originX, s.originY, s.originZ + (ducking ? 54 : 76), _pickCapB);
+
+      const distSq = _raycaster.ray.distanceSqToSegment(_pickCapA, _pickCapB, _pickOnRay, _pickOnSeg);
+      const alongRay = _pickOnRay.distanceTo(_raycaster.ray.origin);
+      // Reject runners behind the camera
+      _pickTmp.copy(_pickOnRay).sub(_raycaster.ray.origin);
+      if (_pickTmp.dot(_raycaster.ray.direction) < 0) continue;
+
+      const hitRadius = Math.max(26, alongRay * 0.045) * Math.max(0.85, this.settings.ghostScale);
+      if (distSq <= hitRadius * hitRadius && alongRay < bestRayDist) {
+        bestRayDist = alongRay;
+        bestSlot = i;
+      }
+    }
+
+    return bestSlot;
+  }
+
+  /** Updates Sync Lab selection/dimming state for 3D picking & focus highlighting. */
+  setSyncLabState(active: boolean, selectedSlot: number | null, dimOthers: boolean): void {
+    this.syncLabActive = active;
+    this.syncLabSelectedSlot = selectedSlot;
+    this.syncLabDimOthers = dimOthers;
+    if (!active && this.canvas.style.cursor === 'pointer') {
+      this.canvas.style.cursor = '';
+    }
+    this.applySyncLabGhostOpacity();
+  }
+
+  setSyncSlotSelectListener(cb: ((slotIndex: number) => void) | null): void {
+    this.syncSlotSelectListener = cb;
+  }
+
+  private applySyncLabGhostOpacity(): void {
+    const dim = this.syncLabActive && this.syncLabDimOthers && this.syncLabSelectedSlot !== null;
+    const baseOp = this.settings.ghostOpacity;
+    for (let i = 0; i < this.slots.length; i++) {
+      const slot = this.slots[i];
+      if (!slot.track) continue;
+      if (dim) {
+        const isSelected = i === this.syncLabSelectedSlot;
+        slot.ghost.setOpacity(isSelected ? Math.max(0.88, baseOp) : Math.min(0.24, baseOp * 0.35));
+      } else {
+        slot.ghost.setOpacity(baseOp);
+      }
+    }
+  }
+
+  /** Sets a single runner's manual tick offset and immediately refreshes the 3D scene. */
+  setSlotOffset(slotIndex: number, offsetTicks: number): void {
+    if (slotIndex < 0 || slotIndex >= this.slots.length) return;
+    const rounded = Math.round(offsetTicks);
+    this.clock.offsets[slotIndex] = rounded;
+    this.slots[slotIndex].prevDemoTick = null;
+    this.clock.seekRevision++;
+    this.emitHudNow();
+  }
+
+  /** Nudges a single runner's manual tick offset by `deltaTicks`. */
+  nudgeSlotOffset(slotIndex: number, deltaTicks: number): void {
+    if (slotIndex < 0 || slotIndex >= this.slots.length) return;
+    this.setSlotOffset(slotIndex, (this.clock.offsets[slotIndex] || 0) + deltaTicks);
+  }
+
+  setSlotOffsetLocked(slotIndex: number, locked: boolean): void {
+    if (locked) this.lockedOffsetSlots.add(slotIndex);
+    else this.lockedOffsetSlots.delete(slotIndex);
+  }
+
+  unlockAllOffsets(): void {
+    this.lockedOffsetSlots.clear();
+  }
+
+  /**
+   * Spatially aligns a single runner to match `anchorSlotIndex` (defaults to REF) at the current frame,
+   * leaving all other runners untouched.
+   */
+  syncSingleRunnerHere(slotIndex: number, anchorSlotIndex?: number): boolean {
+    const targetTrack = this.slots[slotIndex]?.track;
+    if (!targetTrack) return false;
+    let anchorIdx = anchorSlotIndex ?? this.getEffectiveRefSlot();
+    if (anchorIdx === slotIndex || !this.slots[anchorIdx]?.track) {
+      const fallback = this.slots.findIndex((s, idx) => idx !== slotIndex && s.track !== null);
+      if (fallback < 0) return false;
+      anchorIdx = fallback;
+    }
+    const anchorTrack = this.slots[anchorIdx].track!;
+    const anchorRelTick = this.clock.relativeTick + (this.clock.offsets[anchorIdx] || 0);
+    const matched = findSpatialMatchRelTick(anchorTrack, targetTrack, anchorRelTick);
+    if (matched === null) return false;
+    this.setSlotOffset(slotIndex, Math.round(matched - this.clock.relativeTick));
+    return true;
+  }
+
+  /**
+   * Measures exact route time & delta vs REF from a pinned Strat Start (`startRelTick`)
+   * to REF's current 3D position, honoring every runner's manual start offset.
+   */
+  measureStratSplit(startRelTick: number): StratSplitEntry[] {
+    const refIdx = this.getEffectiveRefSlot();
+    const refTrack = this.slots[refIdx]?.track;
+    if (!refTrack) return [];
+
+    const tickRate = this.clock.tickRate || 200 / 3;
+    const endClockRelTick = this.clock.relativeTick;
+    const refExitRelTick = endClockRelTick + (this.clock.offsets[refIdx] || 0);
+    const refElapsedTicks = endClockRelTick - startRelTick;
+    const refElapsedSec = refElapsedTicks / tickRate;
+
+    const results: StratSplitEntry[] = [];
+    for (let i = 0; i < this.slots.length; i++) {
+      const track = this.slots[i].track;
+      if (!track) continue;
+      const colorHex = this.getSlotCssColor(i);
+      const playerName = track.metadata.playerName || `Slot ${i + 1}`;
+      if (i === refIdx) {
+        results.push({
+          slotIndex: i,
+          playerName,
+          colorHex,
+          isRef: true,
+          elapsedSec: refElapsedSec,
+          deltaSec: 0,
+          deltaTicks: 0,
+          distanceUnits: 0,
+        });
+        continue;
+      }
+
+      const runnerStartRelTick = startRelTick + (this.clock.offsets[i] || 0);
+      const match = findSpatialMatchWithDistance(refTrack, track, refExitRelTick, {
+        minCmpRelTick: Math.min(runnerStartRelTick, track.maxRelativeTick),
+      });
+      if (!match) {
+        results.push({
+          slotIndex: i,
+          playerName,
+          colorHex,
+          isRef: false,
+          elapsedSec: null,
+          deltaSec: null,
+          deltaTicks: null,
+          distanceUnits: null,
+        });
+        continue;
+      }
+
+      const runnerElapsedTicks = match.relTick - runnerStartRelTick;
+      const deltaTicks = Math.round(runnerElapsedTicks - refElapsedTicks);
+      results.push({
+        slotIndex: i,
+        playerName,
+        colorHex,
+        isRef: false,
+        elapsedSec: runnerElapsedTicks / tickRate,
+        deltaSec: deltaTicks / tickRate,
+        deltaTicks,
+        distanceUnits: Math.round(match.distanceUnits),
+      });
+    }
+
+    return results;
+  }
+
+  /**
+   * Spatially aligns every unlocked loaded runner right beside the currently watched runner's
+   * exact 3D position ("Sync Runners Here"), keeping REF's offset at 0 unless locked.
    */
   syncRunnersHere(): boolean {
     const refIdx = this.getEffectiveRefSlot();
@@ -1323,19 +1632,27 @@ export class DualPovRenderer {
     if (!anchorTrack) return false;
     const anchorRelTick = this.clock.relativeTick + (this.clock.offsets[anchorIdx] || 0);
 
-    // Find REF's matching tick so refIdx offset always remains 0 and anchor doesn't jump
+    // Find REF's matching tick so refIdx offset remains 0 (when unlocked) and anchor doesn't jump
     let targetBaseRelTick = anchorRelTick;
-    if (anchorIdx !== refIdx) {
+    if (anchorIdx !== refIdx && !this.lockedOffsetSlots.has(refIdx)) {
       const refMatch = findSpatialMatchRelTick(anchorTrack, refTrack, anchorRelTick);
       if (refMatch === null) return false;
       targetBaseRelTick = refMatch;
       this.clock.seekRelativeTick(targetBaseRelTick);
+    } else if (anchorIdx === refIdx && !this.lockedOffsetSlots.has(refIdx)) {
+      if ((this.clock.offsets[refIdx] || 0) !== 0) {
+        this.clock.seekRelativeTick(anchorRelTick);
+        targetBaseRelTick = anchorRelTick;
+      }
     }
 
-    this.clock.offsets[refIdx] = 0;
+    if (!this.lockedOffsetSlots.has(refIdx)) {
+      this.clock.offsets[refIdx] = 0;
+    }
     let syncedAny = false;
     for (let i = 0; i < this.slots.length; i++) {
       if (i === refIdx) continue;
+      if (this.lockedOffsetSlots.has(i)) continue;
       const t = this.slots[i].track;
       if (!t) {
         this.clock.offsets[i] = 0;
@@ -1359,7 +1676,7 @@ export class DualPovRenderer {
   }
 
   /**
-   * Jumps to a specific map checkpoint and aligns every runner to their exact entry tick there.
+   * Jumps to a specific map checkpoint and aligns every unlocked runner to their exact entry tick there.
    */
   syncRunnersToCheckpoint(cpIndex: number): boolean {
     const row = this.checkpointSplits[cpIndex];
@@ -1369,10 +1686,12 @@ export class DualPovRenderer {
 
     const refEntry = row.entryRelTicks[refIdx]!;
     this.clock.seekRelativeTick(refEntry);
-    this.clock.offsets[refIdx] = 0;
+    if (!this.lockedOffsetSlots.has(refIdx)) {
+      this.clock.offsets[refIdx] = 0;
+    }
 
     for (let i = 0; i < this.slots.length; i++) {
-      if (i === refIdx) continue;
+      if (i === refIdx || this.lockedOffsetSlots.has(i)) continue;
       const t = this.slots[i].track;
       if (!t) {
         this.clock.offsets[i] = 0;
@@ -1404,9 +1723,18 @@ export class DualPovRenderer {
     return true;
   }
 
-  /** Resets all per-runner tick offsets back to 0 (synced to Run Start). */
-  resetAllOffsets(): void {
-    this.clock.offsets.fill(0);
+  /** Resets all unlocked per-runner tick offsets back to 0 (synced to Run Start). */
+  resetAllOffsets(includeLocked = false): void {
+    if (includeLocked) {
+      this.lockedOffsetSlots.clear();
+      this.clock.offsets.fill(0);
+    } else {
+      for (let i = 0; i < this.clock.offsets.length; i++) {
+        if (!this.lockedOffsetSlots.has(i)) {
+          this.clock.offsets[i] = 0;
+        }
+      }
+    }
     for (const s of this.slots) s.prevDemoTick = null;
     this.emitHudNow();
   }
@@ -1448,7 +1776,15 @@ export class DualPovRenderer {
       const isStandardTf2 = chamsMode === 'standard';
       slot.ghost.setColor(numCol);
       slot.ghost.weaponAppearance = this.settings;
-      slot.ghost.setOpacity(this.settings.ghostOpacity);
+      if (this.syncLabActive && this.syncLabDimOthers && this.syncLabSelectedSlot !== null) {
+        slot.ghost.setOpacity(
+          i === this.syncLabSelectedSlot
+            ? Math.max(0.88, this.settings.ghostOpacity)
+            : Math.min(0.24, this.settings.ghostOpacity * 0.35),
+        );
+      } else {
+        slot.ghost.setOpacity(this.settings.ghostOpacity);
+      }
       slot.ghost.setTeamSkin(useBlu);
       slot.ghost.setModelStyle(modelStyle);
       slot.ghost.setCosmeticsEnabled(this.settings.showCosmetics);
@@ -2044,6 +2380,20 @@ export class DualPovRenderer {
       }
     }
     this.sharedLighting.uDynLightCount.value = dynLightCount;
+
+    // Keep WebGL backing buffer & camera aspect locked 1:1 with canvas container height/width
+    // even when docked drawers (e.g. Sync Lab) change <main> height without a window resize event.
+    if (!this.resolutionLockOverride) {
+      const parent = this.canvas.parentElement;
+      if (parent) {
+        const pw = Math.max(1, parent.clientWidth);
+        const ph = Math.max(1, parent.clientHeight);
+        this.renderer.getSize(_sizeVec);
+        if (Math.floor(_sizeVec.x) !== pw || Math.floor(_sizeVec.y) !== ph) {
+          this.renderer.setSize(pw, ph, false);
+        }
+      }
+    }
 
     this.renderer.getSize(_sizeVec);
     const fullW = Math.floor(_sizeVec.x);
@@ -2768,6 +3118,8 @@ export class DualPovRenderer {
   dispose(): void {
     this.clearPreviewLine();
     this.disposed = true;
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
     this.detachInputListeners();
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
     if (this.droneWorker) {

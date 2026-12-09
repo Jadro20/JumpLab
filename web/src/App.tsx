@@ -43,6 +43,7 @@ import {
   DualPovRenderer,
   HudFrameSnapshot,
   SlotModelOverride,
+  StratSplitEntry,
   ViewerSettings,
   ViewMode,
 } from './modes/DualPovRenderer';
@@ -204,6 +205,15 @@ export const App: React.FC = () => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsDockLeft, setSettingsDockLeft] = useState(false);
   const [hudDragMode, setHudDragMode] = useState(false);
+  const [syncLabOpen, setSyncLabOpen] = useState(false);
+  const [selectedSyncSlot, setSelectedSyncSlot] = useState<number | null>(null);
+  const [lockedSyncSlots, setLockedSyncSlots] = useState<number[]>([]);
+  const [syncAnchorOffsets, setSyncAnchorOffsets] = useState<number[]>(
+    () => new Array(MAX_RUN_SLOTS).fill(0),
+  );
+  const [syncLabDimOthers, setSyncLabDimOthers] = useState(false);
+  const [stratStartTick, setStratStartTick] = useState<number | null>(null);
+  const [stratSplits, setStratSplits] = useState<StratSplitEntry[] | null>(null);
   const [audioMixerOpen, setAudioMixerOpen] = useState(false);
   const [recapOpen, setRecapOpen] = useState(false);
   const [bookmarksOpen, setBookmarksOpen] = useState(false);
@@ -251,6 +261,189 @@ export const App: React.FC = () => {
     });
   }, []);
 
+  // Keep engine synced with Sync Lab interactive mode, selected runner, and dimming
+  const syncLabActive = syncLabOpen && (hud?.activeSlotCount ?? 0) >= 2;
+  useEffect(() => {
+    rendererRef.current?.setSyncLabState(syncLabActive, selectedSyncSlot, syncLabDimOthers);
+  }, [syncLabActive, selectedSyncSlot, syncLabDimOthers]);
+
+  // Clear map-specific Sync Lab locks & Strat Start pin when switching maps
+  const currentLoadedMap = hud?.mapName ?? null;
+  useEffect(() => {
+    rendererRef.current?.unlockAllOffsets();
+    setLockedSyncSlots([]);
+    setStratStartTick(null);
+    setStratSplits(null);
+    setSyncAnchorOffsets(new Array(MAX_RUN_SLOTS).fill(0));
+  }, [currentLoadedMap]);
+
+  // Auto-select a sensible default runner (first non-REF active slot) when opening Sync Lab
+  useEffect(() => {
+    if (!syncLabActive) return;
+    if (selectedSyncSlot !== null && slotMetas[selectedSyncSlot]) return;
+    const refIdx = hud?.refSlot ?? viewerSettings.refSlot ?? 0;
+    const nonRef = slotMetas.findIndex((m, idx) => m !== null && idx !== refIdx);
+    const anySlot = nonRef >= 0 ? nonRef : slotMetas.findIndex((m) => m !== null);
+    if (anySlot >= 0) setSelectedSyncSlot(anySlot);
+  }, [syncLabActive, selectedSyncSlot, slotMetas, hud?.refSlot, viewerSettings.refSlot]);
+
+  // Sync Lab actions
+  const handleToggleSyncLab = useCallback(() => {
+    const engine = rendererRef.current;
+    setSyncLabOpen((prev) => {
+      const next = !prev;
+      if (next && engine) {
+        setSyncAnchorOffsets([...engine.clock.offsets]);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleSyncHereAction = useCallback(() => {
+    const engine = rendererRef.current;
+    if (!engine) return;
+    const ok = engine.syncRunnersHere();
+    if (ok) {
+      setSyncAnchorOffsets([...engine.clock.offsets]);
+      setStratStartTick(engine.clock.relativeTick);
+      setStratSplits(null);
+    }
+  }, []);
+
+  const handleSyncCheckpointAction = useCallback((cpIdx: number) => {
+    const engine = rendererRef.current;
+    if (!engine) return;
+    const ok = engine.syncRunnersToCheckpoint(cpIdx);
+    if (ok) {
+      setSyncAnchorOffsets([...engine.clock.offsets]);
+      setStratStartTick(engine.clock.relativeTick);
+      setStratSplits(null);
+    }
+  }, []);
+
+  const handleResetSyncAction = useCallback(() => {
+    const engine = rendererRef.current;
+    if (!engine) return;
+    engine.resetAllOffsets(false);
+    setSyncAnchorOffsets([...engine.clock.offsets]);
+    setStratSplits(null);
+  }, []);
+
+  const handleSetSlotOffset = useCallback((slotIdx: number, offsetTicks: number) => {
+    rendererRef.current?.setSlotOffset(slotIdx, offsetTicks);
+    setStratSplits(null);
+  }, []);
+
+  const handleNudgeSlotOffset = useCallback((slotIdx: number, deltaTicks: number) => {
+    rendererRef.current?.nudgeSlotOffset(slotIdx, deltaTicks);
+    setStratSplits(null);
+  }, []);
+
+  const handleToggleLockSlot = useCallback((slotIdx: number) => {
+    setLockedSyncSlots((prev) => {
+      const exists = prev.includes(slotIdx);
+      const next = exists ? prev.filter((i) => i !== slotIdx) : [...prev, slotIdx];
+      rendererRef.current?.setSlotOffsetLocked(slotIdx, !exists);
+      return next;
+    });
+  }, []);
+
+  const handleUnlockAllSlots = useCallback(() => {
+    rendererRef.current?.unlockAllOffsets();
+    setLockedSyncSlots([]);
+  }, []);
+
+  const handleSoloSyncSlot = useCallback((slotIdx: number) => {
+    const engine = rendererRef.current;
+    if (!engine) return;
+    if (engine.syncSingleRunnerHere(slotIdx)) {
+      setSyncAnchorOffsets((prev) => {
+        const next = [...prev];
+        next[slotIdx] = engine.clock.offsets[slotIdx] ?? 0;
+        return next;
+      });
+      setStratSplits(null);
+    }
+  }, []);
+
+  const handleFocusSlotCamera = useCallback((slotIdx: number) => {
+    const engine = rendererRef.current;
+    if (!engine) return;
+    const cur = engine.getSettings();
+    const patch: Partial<ViewerSettings> =
+      cur.viewMode === 'pov-ghost'
+        ? { povSlot: slotIdx }
+        : cur.viewMode === 'shared-world' && cur.sharedCameraMode !== 'freecam'
+          ? { chaseSlot: slotIdx }
+          : {};
+    if (cur.viewMode === 'shared-world' && cur.sharedCameraMode === 'freecam') {
+      engine.teleportFreeCamToSlot(slotIdx);
+      return;
+    }
+    if (Object.keys(patch).length > 0) {
+      setViewerSettings((prev) => {
+        const next = { ...prev, ...patch };
+        engine.updateSettings(next);
+        saveViewerSettings(next);
+        return next;
+      });
+    }
+  }, []);
+
+  const handleRecenterSyncAnchors = useCallback(() => {
+    const engine = rendererRef.current;
+    if (!engine) return;
+    setSyncAnchorOffsets([...engine.clock.offsets]);
+  }, []);
+
+  const handlePinStratStart = useCallback(() => {
+    const engine = rendererRef.current;
+    if (!engine) return;
+    setStratStartTick(engine.clock.relativeTick);
+    setSyncAnchorOffsets([...engine.clock.offsets]);
+    setStratSplits(null);
+  }, []);
+
+  const handleReplayStratStart = useCallback(() => {
+    const engine = rendererRef.current;
+    if (!engine || stratStartTick === null) return;
+    engine.clock.seekRelativeTick(stratStartTick);
+    engine.clock.playing = true;
+    engine.emitHudNow();
+  }, [stratStartTick]);
+
+  const handleLoopStrat = useCallback(() => {
+    const engine = rendererRef.current;
+    if (!engine || stratStartTick === null) return;
+    const curTick = engine.clock.relativeTick;
+    if (curTick <= stratStartTick + 1) return;
+    engine.clock.setLoopA(stratStartTick);
+    engine.clock.setLoopB(curTick);
+    engine.clock.seekRelativeTick(stratStartTick);
+    engine.clock.playing = true;
+    engine.emitHudNow();
+  }, [stratStartTick]);
+
+  const handleMeasureStratSplit = useCallback(() => {
+    const engine = rendererRef.current;
+    if (!engine || stratStartTick === null) return;
+    const res = engine.measureStratSplit(stratStartTick);
+    setStratSplits(res);
+  }, [stratStartTick]);
+
+  const syncLabStateRef = useRef({
+    open: syncLabOpen,
+    selectedSlot: selectedSyncSlot,
+    lockedSlots: lockedSyncSlots,
+    stratStartTick,
+  });
+  syncLabStateRef.current = {
+    open: syncLabOpen,
+    selectedSlot: selectedSyncSlot,
+    lockedSlots: lockedSyncSlots,
+    stratStartTick,
+  };
+
   const initialSettingsRef = useRef(viewerSettings);
 
   useEffect(() => {
@@ -261,6 +454,11 @@ export const App: React.FC = () => {
     engine.updateSettings(initialSettingsRef.current);
     engine.setHudListener((snap) => setHud(snap));
     engine.setContextLostListener((lost) => setWebglContextLost(lost));
+    engine.setSyncSlotSelectListener((slotIdx) => {
+      setSelectedSyncSlot(slotIdx);
+      const name = engine.getRunTrackAt(slotIdx)?.metadata.playerName ?? `Slot ${slotIdx + 1}`;
+      setToastInfo(`Sync Lab selected #${slotIdx + 1} ${name} — drag slider or tap [ / ] to align`);
+    });
 
     const onResize = () => engine.resize();
     window.addEventListener('resize', onResize);
@@ -268,6 +466,7 @@ export const App: React.FC = () => {
     return () => {
       window.removeEventListener('resize', onResize);
       engine.setContextLostListener(null);
+      engine.setSyncSlotSelectListener(null);
       recorderRef.current.dispose();
       engine.dispose();
       rendererRef.current = null;
@@ -889,7 +1088,12 @@ export const App: React.FC = () => {
         case 'r':
         case 'R':
           e.preventDefault();
-          engine.clock.resetToRunStart();
+          if (e.shiftKey && syncLabStateRef.current.stratStartTick !== null) {
+            engine.clock.seekRelativeTick(syncLabStateRef.current.stratStartTick);
+            engine.clock.playing = true;
+          } else {
+            engine.clock.resetToRunStart();
+          }
           engine.emitHudNow();
           break;
         case 'i':
@@ -968,7 +1172,32 @@ export const App: React.FC = () => {
             return;
           }
           e.preventDefault();
-          engine.syncRunnersHere();
+          handleSyncHereAction();
+          break;
+        }
+        case 'y':
+        case 'Y': {
+          if (isFlyingLocked) return;
+          e.preventDefault();
+          handleToggleSyncLab();
+          break;
+        }
+        case '[':
+        case '{': {
+          const sl = syncLabStateRef.current;
+          if (!sl.open || sl.selectedSlot === null) return;
+          if (sl.lockedSlots.includes(sl.selectedSlot)) return;
+          e.preventDefault();
+          handleNudgeSlotOffset(sl.selectedSlot, e.shiftKey ? -10 : -1);
+          break;
+        }
+        case ']':
+        case '}': {
+          const sl = syncLabStateRef.current;
+          if (!sl.open || sl.selectedSlot === null) return;
+          if (sl.lockedSlots.includes(sl.selectedSlot)) return;
+          e.preventDefault();
+          handleNudgeSlotOffset(sl.selectedSlot, e.shiftKey ? 10 : 1);
           break;
         }
         case 'c':
@@ -1014,7 +1243,13 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [updateViewerSettings, handleAddCameraKeyframe]);
+  }, [
+    updateViewerSettings,
+    handleAddCameraKeyframe,
+    handleSyncHereAction,
+    handleToggleSyncLab,
+    handleNudgeSlotOffset,
+  ]);
 
   const handleDrop = async (e: React.DragEvent) => {
     e.preventDefault();
@@ -1568,6 +1803,13 @@ export const App: React.FC = () => {
               showNametags={viewerSettings.showNametags}
               nametagScale={viewerSettings.nametagScale}
               nametagCompact={viewerSettings.nametagCompact}
+              syncLabActive={syncLabActive}
+              selectedSyncSlot={selectedSyncSlot}
+              onSelectSyncSlot={(slotIdx) => {
+                setSelectedSyncSlot(slotIdx);
+                const name = slotMetas[slotIdx]?.playerName ?? `Slot ${slotIdx + 1}`;
+                setToastInfo(`Sync Lab selected #${slotIdx + 1} ${name} — drag slider or tap [ / ] to align`);
+              }}
             />
           </>
         )}
@@ -1907,9 +2149,36 @@ export const App: React.FC = () => {
           primaryComparison={primaryComparison}
           checkpointSplits={analytics.checkpointSplits}
           showHeatmap={viewerSettings.showTimelineHeatmap}
-          onSyncHere={() => rendererRef.current?.syncRunnersHere()}
-          onSyncCheckpoint={(cpIdx) => rendererRef.current?.syncRunnersToCheckpoint(cpIdx)}
-          onResetSync={() => rendererRef.current?.resetAllOffsets()}
+          onSyncHere={handleSyncHereAction}
+          onSyncCheckpoint={handleSyncCheckpointAction}
+          onResetSync={handleResetSyncAction}
+          slotMetas={slotMetas}
+          syncLabOpen={syncLabOpen}
+          onToggleSyncLab={handleToggleSyncLab}
+          selectedSyncSlot={selectedSyncSlot}
+          lockedSyncSlots={lockedSyncSlots}
+          syncAnchorOffsets={syncAnchorOffsets}
+          syncLabDimOthers={syncLabDimOthers}
+          stratStartTick={stratStartTick}
+          stratSplits={stratSplits}
+          onSelectSyncSlot={setSelectedSyncSlot}
+          onSetSlotOffset={handleSetSlotOffset}
+          onNudgeSlotOffset={handleNudgeSlotOffset}
+          onToggleLockSlot={handleToggleLockSlot}
+          onUnlockAllSlots={handleUnlockAllSlots}
+          onSoloSyncSlot={handleSoloSyncSlot}
+          onFocusSlotCamera={handleFocusSlotCamera}
+          onRecenterSyncAnchors={handleRecenterSyncAnchors}
+          onToggleSyncLabDimOthers={() => setSyncLabDimOthers((prev) => !prev)}
+          onPinStratStart={handlePinStratStart}
+          onClearStratStart={() => {
+            setStratStartTick(null);
+            setStratSplits(null);
+          }}
+          onReplayStratStart={handleReplayStratStart}
+          onLoopStrat={handleLoopStrat}
+          onMeasureStratSplit={handleMeasureStratSplit}
+          onClearStratSplits={() => setStratSplits(null)}
         />
       )}
       {(!rendererRef.current || !hud) && (

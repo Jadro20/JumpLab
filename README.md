@@ -6,7 +6,7 @@
 
 Built with **Rust** (`axum`, `tf-demo-parser`, `vbsp`, `rust-embed`) and **TypeScript + Three.js (WebGL2) + React + Tailwind CSS**.
 
-![Version](https://img.shields.io/badge/version-1.0.0-f59e0b?style=flat-square)
+![Version](https://img.shields.io/badge/version-1.1.0-f59e0b?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-22c55e?style=flat-square)
 ![Stack](https://img.shields.io/badge/Rust_+_Three.js-WebGL2-3b82f6?style=flat-square)
 ![Made by Jadro](https://img.shields.io/badge/made_by-Jadro-5865F2?style=flat-square&logo=discord&logoColor=white)
@@ -15,13 +15,13 @@ Built with **Rust** (`axum`, `tf-demo-parser`, `vbsp`, `rust-embed`) and **TypeS
 
 <br />
 
-[![Download JumpLab for Windows](https://img.shields.io/badge/⬇_Download_JumpLab_v1.0.0_(Windows_x64)-f59e0b?style=for-the-badge)](https://github.com/Jadro20/jumplab/releases/latest)
+[![Download JumpLab for Windows](https://img.shields.io/badge/⬇_Download_JumpLab_v1.1.0_(Windows_x64)-f59e0b?style=for-the-badge)](https://github.com/Jadro20/jumplab/releases/latest)
 
 <br />
 
 ![Shared Race with Auto Drone v3 on jump_odyssey](docs/screenshots/shared-race-drone.png)
 
-*Shared Race with **Auto Drone v3**, 3 concurrent runners (`bunny.`, `Jadro`, `garf`), live movement trails, Shot Cadence HUD, and Source open-sky skybox occlusion on `jump_odyssey`.*
+*Shared Race with **Auto Drone v3**, 3 concurrent runners (`bunny.`, `Jadro`, `garf`), JumpHUD Speedo & Heighto, Input Keys, Shot Cadence HUD, and Source open-sky skybox occlusion on `jump_odyssey`.*
 
 </div>
 
@@ -33,9 +33,9 @@ Built with **Rust** (`axum`, `tf-demo-parser`, `vbsp`, `rust-embed`) and **TypeS
 > **Do not click the green `<> Code → Download ZIP` button** — that only downloads the raw source code. Download the ready-to-run app from the **[Releases page](https://github.com/Jadro20/jumplab/releases/latest)** instead.
 
 1. **Download the app**
-   - Go to **[Releases (Latest)](https://github.com/Jadro20/jumplab/releases/latest)** and under **Assets** click **`jumplab-v1.0.0-win64.zip`**.
+   - Go to **[Releases (Latest)](https://github.com/Jadro20/jumplab/releases/latest)** and under **Assets** click **`jumplab-v1.1.0-win64.zip`**.
 2. **Unzip the folder**
-   - Right-click `jumplab-v1.0.0-win64.zip` → **Extract All...** and pick any folder (for example, your Desktop or Documents).
+   - Right-click `jumplab-v1.1.0-win64.zip` → **Extract All...** and pick any folder (for example, your Desktop or Documents).
    - *(Don't double-click the `.exe` from inside the zip preview window — extract it first!)*
 3. **Launch `jumplab.exe`**
    - Open the extracted folder and double-click **`jumplab.exe`**.
@@ -59,26 +59,38 @@ Built with **Rust** (`axum`, `tf-demo-parser`, `vbsp`, `rust-embed`) and **TypeS
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/dual-pov.png" alt="Side-by-Side Dual POV Comparison" />
+      <img src="docs/screenshots/sync-lab.png" alt="Sync Lab Multi-Runner Alignment and Route Split Verifier" />
       <br />
-      <strong>Side-by-Side &amp; Stacked Dual POV</strong> — Compare two runs in lockstep on one shared WebGL map with detailed TF2 viewmodels, live speed/time deltas, opponent ghosts, and Shot Cadence HUD.
-    </td>
-    <td width="50%" valign="top">
-      <img src="docs/screenshots/rocket-pov.png" alt="Auto Drone v3 Rocket POV with Dense Smoke Plume" />
-      <br />
-      <strong>Auto Drone v3 &amp; Rocket POV</strong> — Predictive spline director with automatic sync-rocket shoulder cameras, dense smoke plumes, fire-and-smoke explosions, and clickable sync cues.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <img src="docs/screenshots/player-customization.png" alt="Live Player, Weapon Skin, and Unusual Customization" />
-      <br />
-      <strong>Live Model, Skin &amp; Unusual Customization</strong> — Docked side panel lets you preview Australium/camo weapon finishes, Killstreak sheens, Weapon &amp; Player Unusuals, and X-Ray chams live in 3D.
+      <strong>Sync Lab &amp; Route Split Verifier</strong> — Fine-tune each runner's exact start with centered offset sliders (<code>±2s</code> / <code>±5s</code> / <code>±15s</code> / <code>Full</code>), click any player in 3D or their nametag to focus them, lock aligned runners, pin a Strat Start (<code>T₀</code>), and click <strong>Measure Split</strong> to prove which route is faster down to the tick.
     </td>
     <td width="50%" valign="top">
       <img src="docs/screenshots/export-studio.png" alt="1440p and 4K Render Studio Export Modal" />
       <br />
-      <strong>1440p / 4K Render Studio &amp; TF2 Audio</strong> — Export zero-frame-drop BT.709 VP9/AV1 videos with 48 kHz Opus TF2 rocket audio, optional corner badge, and one-click YouTube credit copy.
+      <strong>1440p / 4K Video Export Studio &amp; TF2 Audio</strong> — Render zero-frame-drop BT.709 VP9/AV1 videos up to 4K 120fps with 48 kHz Opus TF2 rocket/sticky audio, or capture instantly with Quick Live Record and one-click YouTube credit copy.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/rocket-pov.png" alt="Auto Drone v3 Predictive Camera and Rocket POV" />
+      <br />
+      <strong>Auto Drone v3 &amp; Rocket POV</strong> — Predictive spline camera director with obstacle avoidance, automatic sync-rocket shoulder cameras, dense smoke plumes, fire-and-smoke explosions, and clickable sync cues.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/jumphud-studio.png" alt="JumpHUD Studio Speedo, Heighto, Demoman Input Keys and Crosshair" />
+      <br />
+      <strong>JumpHUD Studio (Speedo, Heighto, Keys &amp; Crosshair)</strong> — JumpHUD-inspired horizontal speedo + heighto with peak hold, Soldier &amp; Demoman input visualizer (including sticky charge &amp; active stickies), pixel-centered crosshair, 4 presets, and live <strong>Drag HUD</strong> placement.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/dual-pov.png" alt="Side-by-Side Dual POV Comparison" />
+      <br />
+      <strong>Side-by-Side &amp; Stacked Dual POV</strong> — Compare two runs in lockstep on one shared WebGL map with detailed TF2 viewmodels, live speed/time deltas, opponent ghosts, centered crosshairs, and Shot Cadence HUD.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/shared-race-drone.png" alt="Multi-Runner Shared Race with Auto Drone v3" />
+      <br />
+      <strong>Multi-Runner Shared Race (Up to 40 Runners)</strong> — Race dozens of Tempus runs side-by-side in one shared 3D world with REF standard TF2 models vs ghost opponents, per-runner customization, and live 3D nametags.
     </td>
   </tr>
 </table>
@@ -87,13 +99,14 @@ Built with **Rust** (`axum`, `tf-demo-parser`, `vbsp`, `rust-embed`) and **TypeS
 
 ## Key Features
 
-- **1 WebGL Context, 1 Map in GPU Memory:** Side-by-side and stacked Dual POV render both cameras from one shared 3D world using scissor viewports.
-- **Pre-Sliced `.syncrun` Tracks:** Parses huge Tempus STV demos once on the local Rust backend (early-exiting right after `end_tick + 200`) and caches compact binary tracks for `<1 ms` scrubbing.
-- **Zero-Drift 66.67 Hz Master Clock:** Lockstep playback with ±1 tick stepping, reverse playback, `0.05×`–`4×` speed presets, A–B jump looping, and manual Run B tick offset (`±1` / `±10` ticks).
+- **Sync Lab & Strat Split Verifier (`Y`):** Coarse-align everyone with 1-click **Sync Here (`S`)** or **Checkpoint Sync**, then open **Sync Lab** to click any player in 3D, scrub per-runner centered offset sliders (`±2s`–`Full`), tap `[` / `]` to nudge by `1t` while watching them in 3D, lock runners, pin a Strat Start (`T₀`), loop the strat, and **Measure Split** to verify exact tick & millisecond route deltas.
+- **1440p / 4K Video Export Studio:** Frame-accurate offline **Studio Render** (720p–4K, 30/60/120fps, VP9/AV1, BT.709 exact color, 48 kHz Opus TF2 audio mix) plus **Quick Live Record** with optional corner badge and one-click YouTube credit copy.
 - **Multi-Runner Shared Race & Auto Drone (`v1` / `v2` / `v3`):** Race up to 40 runners simultaneously with predictive spline camera planning, **Rocket POV** sync cues, and per-section follow distance overrides.
+- **JumpHUD Studio (Soldier & Demoman):** Customizable horizontal speedo & vertical heighto with peak hold, WASD / DUCK / JUMP / M1 / M2 input keys (plus Demoman sticky charge & 8-pip stickies), pixel-centered crosshairs, 4 presets, and direct viewport **Drag HUD**.
+- **1 WebGL Context, 1 Map in GPU Memory:** Side-by-side and stacked Dual POV render both cameras from one shared 3D world using scissor viewports.
+- **Pre-Sliced `.syncrun` Tracks & Zero-Drift 66.67 Hz Clock:** Parses Tempus STV demos once on the local Rust backend and caches compact binary tracks for `<1 ms` scrubbing, ±1 tick stepping, reverse playback, `0.05×`–`4×` speeds, and A–B looping.
 - **Source Lightmapped Maps & Open-Sky Occlusion:** Compiles `.bsp` brushes, displacements, and `LUMP_LIGHTING` / `LUMP_LIGHTING_HDR` lightmaps, pulls textures from embedded BSP pakfiles, local Steam TF2 VPKs, or FastDL `.bsp.bz2` mirrors, and depth-occludes `SKY`/`SKY2D` brushes so stacked rooms on layered maps like `jump_odyssey` never bleed through open skies.
 - **Authentic TF2 Audio Mixer:** Spatialized launch & blast soundtracks decoded straight from local TF2 WAVs (or synthesized fallback) with presets (`Game playback`, `Jump timing`, `Solo runner`), distance falloff, stereo width, and tail trimming.
-- **Docked Safe-Area UI & Single-Binary Portable Release:** Non-overlapping side drawers for Settings and Audio Mixer, collapsible 40-slot Runner Roster, built-in `?` hotkey guide, and a standalone executable (`jumplab.exe`) that embeds the entire web UI.
 
 ---
 
@@ -117,7 +130,7 @@ Or on Windows PowerShell: `.\scripts\dev.ps1`
 
 #### Single-Binary Release Build
 ```powershell
-# Builds web UI, runs drone/audio/Rust tests, compiles release exe, and zips dist/jumplab-v1.0.0-win64.zip
+# Builds web UI, runs drone/audio/Rust tests, compiles release exe, and zips dist/jumplab-v1.1.0-win64.zip
 powershell -ExecutionPolicy Bypass -File .\scripts\release.ps1
 ```
 Or manually on any platform:

@@ -185,6 +185,9 @@ interface GhostBadges3DLayerProps {
   showNametags: boolean;
   nametagScale: number;
   nametagCompact: boolean;
+  syncLabActive?: boolean;
+  selectedSyncSlot?: number | null;
+  onSelectSyncSlot?: (slotIndex: number) => void;
 }
 
 /**
@@ -197,9 +200,19 @@ export const GhostBadges3DLayer: React.FC<GhostBadges3DLayerProps> = ({
   showNametags,
   nametagScale,
   nametagCompact,
+  syncLabActive = false,
+  selectedSyncSlot = null,
+  onSelectSyncSlot,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const hudRectsRef = useRef<RectBox[]>([]);
+  const slotByPoolIdxRef = useRef<number[]>(new Array(MAX_BADGE_POOL).fill(-1));
+  const selectedSyncSlotRef = useRef<number | null>(selectedSyncSlot);
+  selectedSyncSlotRef.current = selectedSyncSlot;
+  const syncLabActiveRef = useRef<boolean>(syncLabActive);
+  syncLabActiveRef.current = syncLabActive;
+  const onSelectSyncSlotRef = useRef(onSelectSyncSlot);
+  onSelectSyncSlotRef.current = onSelectSyncSlot;
   const containerSizeRef = useRef<{ left: number; top: number; width: number; height: number }>({
     left: 0,
     top: 0,
@@ -265,6 +278,11 @@ export const GhostBadges3DLayer: React.FC<GhostBadges3DLayerProps> = ({
       lastMeasureMsRef.current = 0;
     };
     window.addEventListener('resize', onResize);
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && containerRef.current) {
+      ro = new ResizeObserver(onResize);
+      ro.observe(containerRef.current);
+    }
 
     const handleFrame = (badges: ProjectedGhostBadge[]) => {
       const pool = poolRef.current;
@@ -285,9 +303,18 @@ export const GhostBadges3DLayer: React.FC<GhostBadges3DLayerProps> = ({
         const root = entry.root;
         if (!root) continue;
 
-        if (entry.lastColor !== b.colorHex) {
-          entry.lastColor = b.colorHex;
-          root.style.borderColor = `${b.colorHex}99`;
+        slotByPoolIdxRef.current[i] = b.slotIndex;
+        const isSyncSelected = syncLabActiveRef.current && selectedSyncSlotRef.current === b.slotIndex;
+        const desiredBorder = isSyncSelected ? '#22d3ee' : `${b.colorHex}99`;
+        const desiredShadow = isSyncSelected
+          ? '0 0 0 1.5px rgba(34,211,238,0.85), 0 0 12px rgba(34,211,238,0.45)'
+          : '';
+        if (root.style.boxShadow !== desiredShadow) {
+          root.style.boxShadow = desiredShadow;
+        }
+        if (entry.lastColor !== desiredBorder) {
+          entry.lastColor = desiredBorder;
+          root.style.borderColor = desiredBorder;
           if (entry.dot) entry.dot.style.backgroundColor = b.colorHex;
         }
         if (entry.name && entry.lastName !== b.playerName) {
@@ -412,6 +439,7 @@ export const GhostBadges3DLayer: React.FC<GhostBadges3DLayerProps> = ({
     renderer.setBadgeFrameListener(handleFrame);
     return () => {
       window.removeEventListener('resize', onResize);
+      ro?.disconnect();
       renderer.setBadgeFrameListener(null);
       for (const entry of poolRef.current) {
         if (entry.visible && entry.root) {
@@ -435,7 +463,19 @@ export const GhostBadges3DLayer: React.FC<GhostBadges3DLayerProps> = ({
             willChange: 'transform',
             transformOrigin: 'center bottom',
           }}
-          className="absolute left-0 top-0 rounded-md border bg-zinc-950/88 px-2 py-0.5 text-[10px] shadow-lg whitespace-nowrap tabular-nums"
+          onClick={
+            syncLabActive
+              ? (e) => {
+                  e.stopPropagation();
+                  const sIdx = slotByPoolIdxRef.current[i];
+                  if (sIdx >= 0) onSelectSyncSlotRef.current?.(sIdx);
+                }
+              : undefined
+          }
+          title={syncLabActive ? 'Click to select this runner in Sync Lab' : undefined}
+          className={`absolute left-0 top-0 rounded-md border bg-zinc-950/88 px-2 py-0.5 text-[10px] shadow-lg whitespace-nowrap tabular-nums ${
+            syncLabActive ? 'pointer-events-auto cursor-pointer hover:bg-zinc-900' : ''
+          }`}
         >
           <div className="flex items-center gap-1.5">
             <span

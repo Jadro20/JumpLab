@@ -846,15 +846,21 @@ export function lookupTimeGapSec(
   return gaps[lo] + (gaps[hi] - gaps[lo]) * a;
 }
 
+export interface SpatialMatchResult {
+  relTick: number;
+  distanceUnits: number;
+}
+
 /**
  * Finds the relative tick where `cmpTrack` passed closest to `refTrack`'s 3D position
- * at `refRelTick`. Powers 1-click "Sync Runners Here" at any jump!
+ * at `refRelTick`, along with the closest 3D approach distance in Hammer Units.
  */
-export function findSpatialMatchRelTick(
+export function findSpatialMatchWithDistance(
   refTrack: RunTrack,
   cmpTrack: RunTrack,
   refRelTick: number,
-): number | null {
+  options?: { minCmpRelTick?: number; maxCmpRelTick?: number },
+): SpatialMatchResult | null {
   if (refTrack.tickCount === 0 || cmpTrack.tickCount === 0) return null;
 
   const targetDemoTick = refTrack.metadata.runStartTick + refRelTick;
@@ -875,10 +881,14 @@ export function findSpatialMatchRelTick(
   let bestDistSq = Infinity;
   const cmpStart = cmpTrack.metadata.runStartTick;
   const cmpEnd = cmpTrack.metadata.runEndTick;
+  const minT =
+    options?.minCmpRelTick !== undefined ? Math.max(cmpStart, cmpStart + options.minCmpRelTick) : cmpStart;
+  const maxT =
+    options?.maxCmpRelTick !== undefined ? Math.min(cmpEnd, cmpStart + options.maxCmpRelTick) : cmpEnd;
 
   for (let i = 0; i < cmpTrack.tickCount; i++) {
     const t = cmpTrack.ticks[i];
-    if (t < cmpStart || t > cmpEnd) continue;
+    if (t < minT || t > maxT) continue;
     const dx = cmpTrack.originX[i] - rx;
     const dy = cmpTrack.originY[i] - ry;
     const dz = cmpTrack.originZ[i] - rz;
@@ -890,7 +900,23 @@ export function findSpatialMatchRelTick(
   }
 
   if (bestIdx < 0) return null;
-  return cmpTrack.ticks[bestIdx] - cmpStart;
+  return {
+    relTick: cmpTrack.ticks[bestIdx] - cmpStart,
+    distanceUnits: Math.sqrt(bestDistSq),
+  };
+}
+
+/**
+ * Finds the relative tick where `cmpTrack` passed closest to `refTrack`'s 3D position
+ * at `refRelTick`. Powers 1-click "Sync Runners Here" at any jump!
+ */
+export function findSpatialMatchRelTick(
+  refTrack: RunTrack,
+  cmpTrack: RunTrack,
+  refRelTick: number,
+  options?: { minCmpRelTick?: number; maxCmpRelTick?: number },
+): number | null {
+  return findSpatialMatchWithDistance(refTrack, cmpTrack, refRelTick, options)?.relTick ?? null;
 }
 
 function prettifyCheckpointName(raw: string): string {
