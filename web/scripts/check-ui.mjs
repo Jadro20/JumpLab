@@ -13,16 +13,32 @@ try {
   const { SettingsModal } = await vite.ssrLoadModule('/src/ui/SettingsModal.tsx');
   const { filterRuns } = await vite.ssrLoadModule('/src/ui/RunLibrary.tsx');
   const { DEFAULT_VIEWER_SETTINGS } = await vite.ssrLoadModule('/src/App.tsx');
+  const { loadSavedViewerSettings } = await vite.ssrLoadModule('/src/engine/Storage.ts');
   assert.equal(DEFAULT_VIEWER_SETTINGS.soundVolume, 0.05);
   assert.equal(DEFAULT_VIEWER_SETTINGS.droneVersion, 'v3');
   assert.ok(searchSettings('first place').includes('drone'));
+  assert.ok(searchSettings('v3').includes('drone') && searchSettings('v4').includes('drone'));
+  assert.ok(!searchSettings('v1').includes('drone') && !searchSettings('v2').includes('drone'));
+  const prevWindow = globalThis.window;
+  try {
+    let stored = null;
+    globalThis.window = { localStorage: { getItem: () => stored } };
+    for (const [saved, expected] of [['v1', 'v3'], ['v2', 'v3'], ['v3', 'v3'], ['v4', 'v4'], ['legacy', undefined]]) {
+      stored = JSON.stringify({ droneVersion: saved });
+      assert.equal(loadSavedViewerSettings().droneVersion, expected, `migrate droneVersion=${saved}`);
+    }
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+  }
   const race = renderToStaticMarkup(createElement(SettingsModal, {
     open: true, page: 'drone', viewerSettings: { ...DEFAULT_VIEWER_SETTINGS, droneVersion: 'v4',
       droneV4: { ...DEFAULT_VIEWER_SETTINGS.droneV4, mode: 'leader' } },
   }));
-  for (const label of ['First place', 'Follow player', 'Frame two close runners', 'Max pace gap', 'Restore race defaults']) {
+  for (const label of ['Drone v3 (Director)', 'Drone v4 (Race)', 'First place', 'Follow player', 'Frame two close runners', 'Max pace gap', 'Restore race defaults']) {
     assert.ok(race.includes(label), label);
   }
+  assert.ok(!race.includes('Drone v1') && !race.includes('Drone v2'));
   const { formatRunAge, RunAge } = await vite.ssrLoadModule('/src/ui/RunAge.tsx');
   const now = Date.parse('2026-03-31T12:00:00Z');
   const second = now / 1000;

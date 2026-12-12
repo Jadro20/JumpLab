@@ -2,6 +2,19 @@
 
 All notable changes to **JumpLab** will be documented in this file.
 
+## v1.2.1 — 2026-12-12
+
+### Camera & documentation
+
+- Removed legacy Auto Drone v1 & v2, streamlining the Drone camera picker and engine to **v3 (Director)** and **v4 (Race)** with automatic migration of older saved profiles to **v3**.
+- Overhauled the GitHub front page with a custom dark-amber SVG Windows download button and refreshed v1.2.1 feature screenshots (`Auto Drone V4`, `Sync Lab`, `Race Highlights`, `Export Studio`, `JumpHUD Studio`, `Dual POV`, `Start Screen`, and `Settings & Performance`).
+
+### Fixes & packaging
+
+- Fixed Settings `<select>` dropdown chevron alignment (`display: revert`).
+- Fixed Sync Lab hotkeys (`Y`, `[`, `]`) working immediately after scrubbing offset sliders.
+- Made `scripts/release.ps1` compatible with Windows PowerShell 5.1.
+
 ## v1.2.0 — 2026-12-12
 
 ### Recording and race review

@@ -1,6 +1,6 @@
 # Auto Drone V4
 
-Open **Shared Race → Drone → v4**. V3 is still the default for new profiles. Existing version choices, V3 presets and run sections stay saved. V4 has its own tracking preferences and uses the stock Cinematic, Tight or Wide framing preset with your follow distance and dynamic FOV settings.
+Open **Shared Race → Drone → v4**. V3 is the default for new profiles. Existing V3/V4 version choices, V3 presets and run sections stay saved. V4 has its own tracking preferences and uses the stock Cinematic, Tight or Wide framing preset with your follow distance and dynamic FOV settings.
 
 ## Choose a subject
 

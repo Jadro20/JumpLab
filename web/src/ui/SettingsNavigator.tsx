@@ -19,7 +19,7 @@ const groups = {
 // Each entry is also a destination for toolbar shortcuts and search results.
 const pages = {
   view: ['Camera', 'View', 'Dual POV layout, aspect ratio, field of view, opponent ghosts', 'fov desired split screen stacked side by side letterbox viewport panes'],
-  drone: ['Camera', 'Drone', 'Tracking, framing, race leader and distance', 'director classic v1 v2 v3 v4 follow player race first place leader pair two close runners gap handoff spiral wall buffer avoidance weight near far orbit angle path pace preset dynamic speed fov advanced distance sections'],
+  drone: ['Camera', 'Drone', 'Tracking, framing, race leader and distance', 'director v3 v4 follow player race first place leader pair two close runners gap handoff spiral wall buffer avoidance weight near far orbit angle path pace preset dynamic speed fov advanced distance sections'],
   rocket: ['Camera', 'Rocket POV', 'Syncs, prespeeds and rocket framing', 'cinematic original wide camera sync picker flight'],
   models: ['Players', 'Models', 'Chams, colors, opacity, cosmetics and glow', 'ghost tint xray through walls unusual effects hats model scale silhouette presets shading team skin rim ghost rockets transparency'],
   runners: ['Players', 'Runners', 'Per-run models, slot colors and 3D nametags', 'tags name size compact overrides individual ref reference runner colour'],

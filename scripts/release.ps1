@@ -25,9 +25,9 @@ try {
     }
     $version = $Matches[1]
     foreach ($manifest in @('web/package.json', 'web/package-lock.json')) {
-        $package = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json -AsHashtable
-        if ($package.version -ne $version -or ($package.packages -and $package.packages[''].version -ne $version)) {
-            throw "$manifest must match Cargo.toml version $version"
+        $manifestVer = node -e "const p=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));const r=p.packages&&p.packages['']?p.packages[''].version:p.version;console.log(p.version+'|'+r);" $manifest
+        if ($LASTEXITCODE -ne 0 -or $manifestVer -ne "$version|$version") {
+            throw "$manifest must match Cargo.toml version $version (got $manifestVer)"
         }
     }
     $distDir = Join-Path $repoRoot "dist"

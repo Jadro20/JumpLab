@@ -318,8 +318,8 @@ button.library-row:hover, .library-all:hover { background: #22242b; }
   padding: 6px 7px;
   font-size: 12px;
 }
+.settings-fields select { display: revert; }
 .settings-fields select.block, .settings-fields section > label > select { width: 100%; margin-top: 6px; }
-.settings-fields section > label > select { display: block; }
 .settings-fields button:enabled:hover { filter: brightness(1.25); }
 .settings-fields button { min-height: 25px; }
 .settings-fields .grid > * { min-width: 0; }

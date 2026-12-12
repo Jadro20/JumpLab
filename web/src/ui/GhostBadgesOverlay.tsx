@@ -1099,12 +1099,6 @@ export const GhostBadgesOverlay: React.FC<GhostBadgesOverlayProps> = ({
                       <div className="flex items-center rounded border border-zinc-800 bg-zinc-900 p-0.5">
                         {(
                           [
-                            ['v1', 'v1', 'Drone v1: Classic tight follow'],
-                            [
-                              'v2',
-                              'v2',
-                              'Drone v2: Predictive follow with checked wall clearance and full-body framing',
-                            ],
                             [
                               'v3',
                               'v3',
@@ -1120,9 +1114,7 @@ export const GhostBadgesOverlay: React.FC<GhostBadgesOverlayProps> = ({
                             onClick={() => onChangeDroneVersion(ver)}
                             className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-bold transition ${
                               droneVersion === ver
-                                ? ver === 'v2'
-                                  ? 'bg-cyan-500/30 text-cyan-200'
-                                  : 'bg-emerald-500/30 text-emerald-200'
+                                ? 'bg-emerald-500/30 text-emerald-200'
                                 : 'text-zinc-500 hover:text-zinc-200'
                             }`}
                           >

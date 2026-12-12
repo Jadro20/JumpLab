@@ -14,7 +14,7 @@ const vite = await createServer({
 try {
   const { BspCollider, createClosestPointHit, createRayHit, TRI_COLLIDE } = await vite.ssrLoadModule('/src/engine/BspCollider.ts');
   const { RunTrack, createEmptySample, isReplayCut } = await vite.ssrLoadModule('/src/engine/RunTrack.ts');
-  const { repairDroneFlight, guardDroneSightline } = await vite.ssrLoadModule('/src/engine/DroneFlightPath.ts');
+  const { repairDroneFlight } = await vite.ssrLoadModule('/src/engine/DroneFlightPath.ts');
   const { frameDronePlayer } = await vite.ssrLoadModule('/src/engine/DroneFraming.ts');
   const { createDronePose, evaluateDroneTrack, extractDroneTrackInput, solveDroneTrack } =
     await vite.ssrLoadModule('/src/engine/DroneCamera.ts');
@@ -67,7 +67,7 @@ try {
     velX: floats(165, 165, 165), velY: floats(0, 0, 0), velZ: floats(0, 0, 0),
     viewOffsetZ: floats(68, 68, 68), eyeYaw: floats(0, 0, 0),
   };
-  const config = { version: 'v2', preset: 'cinematic', distanceScale: 1, baseFov: 90, dynamicFov: true };
+  const config = { version: 'v3', preset: 'cinematic', distanceScale: 1, baseFov: 90, dynamicFov: true };
   const plan = solveDroneTrack(input, null, config);
   const pose = createDronePose();
   // Unequally spaced snapshots with different incoming and outgoing speeds.
@@ -91,7 +91,7 @@ try {
     evaluateDroneTrack(plan, tick, pose);
     assert.equal(pose.x, plan.x[tick < 6 ? 1 : 2]);
   }
-  for (const version of ['v1', 'v2', 'v3']) {
+  for (const version of ['v3', 'v4']) {
     for (const count of [0, 1, 3]) {
       const short = Object.fromEntries(Object.entries(input).map(([key, v]) =>
         [key, ArrayBuffer.isView(v) ? v.slice(0, count) : v]));
@@ -243,8 +243,7 @@ try {
       assert.equal(runner.metadata.mapName, track.metadata.mapName);
       tracks.push(runner);
     }
-    const v3 = process.argv.includes('--v3') || race;
-    if (v3 && process.env.SYNCVIEW_SERVER) {
+    if (process.env.SYNCVIEW_SERVER) {
       const res = await fetch(process.env.SYNCVIEW_SERVER+'/api/maps/'+track.metadata.mapName+'/drone-brushes');
       assert.ok(res.ok, 'read BSP brush identities from the local viewer');
       const groups = identifyDroneBrushGroups(source,await res.json());
@@ -257,7 +256,7 @@ try {
       await raceChecks(vite, inFrame, { tracks, collider });
       continue;
     }
-    const flight = solveDroneTrack(extractDroneTrackInput(track), collider, v3 ? v3Config : config);
+    const flight = solveDroneTrack(extractDroneTrackInput(track), collider, v3Config);
     const player = createEmptySample();
     function briefSlowdowns(candidate) {
       const speeds = [];
@@ -274,8 +273,6 @@ try {
         evaluateDroneTrack(candidate, tick, pose);
         track.sampleAtDemoTick(tick, player);
         if (candidate.pacedTicks) track.stabilizeDroneOrigin(tick, player);
-        if (!v3) guardDroneSightline(collider, pose, player.originX,
-          player.originZ + (player.flags & 2 ? 32 : 44), -player.originY);
         const head = player.originZ + (player.viewOffsetZ || 64) + 8;
         frameDronePlayer(pose, player.originX, player.originZ, -player.originY, head, 16/9);
         inFrame(pose, 16/9, player.originX, player.originZ, -player.originY, head);
@@ -312,7 +309,6 @@ try {
         evaluateDroneTrack(candidate, tick, pose);
         if (rawPrior) rawTravel += Math.hypot(pose.x-rawPrior.x, pose.y-rawPrior.y, pose.z-rawPrior.z);
         rawPrior = { ...pose };
-        if (!v3) guardDroneSightline(collider, pose, player.originX, player.originZ + (player.flags & 2 ? 32 : 44), -player.originY);
         if (prior) {
           travel += Math.hypot(pose.x-prior.x, pose.y-prior.y, pose.z-prior.z);
           if (++frames === 30) {
@@ -362,7 +358,6 @@ try {
         const torso = foot + (player.flags & 2 ? 32 : 44);
         const head = foot + (player.viewOffsetZ || 64) + 8;
         const planned = [pose.x, pose.y, pose.z];
-        if (!v3) guardDroneSightline(collider, pose, px, torso, pz);
         if (Math.hypot(pose.x-planned[0], pose.y-planned[1], pose.z-planned[2]) > 1) liveMoves++;
         const segment = flight.segId[i + Number(sub >= 2)];
         const dt = lastView ? (tick - lastView.tick) / track.metadata.tickRate : 0;
@@ -412,7 +407,7 @@ try {
       linearVelocityJump: velocityJump({ ...flight, smoothEdges: undefined, pacedTicks: undefined }),
       p99TurnDegPerSec: Math.round(flight.metrics.p99AngularVelDeg),
     });
-    if (v3 && process.env.SYNCVIEW_SERVER && id === 'tempus-8331521') {
+    if (process.env.SYNCVIEW_SERVER && id === 'tempus-8331521') {
       assert.ok(maxSeparation < 800, 'Umon camera must follow the runner through the non-solid platform');
       assert.equal(clipped, 0);
       assert.equal(nearWall, 0);

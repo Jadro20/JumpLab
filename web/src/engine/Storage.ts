@@ -51,7 +51,10 @@ export function loadSavedViewerSettings(): Partial<ViewerSettings> {
   try {
     const raw = window.localStorage.getItem(SETTINGS_KEY);
     if (!raw) return {};
-    const parsed = JSON.parse(raw) as Partial<ViewerSettings> & { masterVolumeVersion?: number };
+    const parsed = JSON.parse(raw) as Omit<Partial<ViewerSettings>, 'droneVersion'> & {
+      droneVersion?: string;
+      masterVolumeVersion?: number;
+    };
     if (!parsed || typeof parsed !== 'object') return {};
     const out: Partial<ViewerSettings> = {};
     if (typeof parsed.showHighlights === 'boolean') out.showHighlights = parsed.showHighlights;
@@ -279,8 +282,10 @@ export function loadSavedViewerSettings(): Partial<ViewerSettings> {
       out.showTimelineHeatmap = parsed.showTimelineHeatmap;
     }
     if (parsed.sharedCameraMode) out.sharedCameraMode = parsed.sharedCameraMode;
-    if (parsed.droneVersion === 'v1' || parsed.droneVersion === 'v2' || parsed.droneVersion === 'v3' || parsed.droneVersion === 'v4') {
+    if (parsed.droneVersion === 'v3' || parsed.droneVersion === 'v4') {
       out.droneVersion = parsed.droneVersion;
+    } else if (parsed.droneVersion === 'v1' || parsed.droneVersion === 'v2') {
+      out.droneVersion = 'v3';
     }
     if (parsed.droneV4) out.droneV4 = readDroneV4(parsed.droneV4);
     if (typeof parsed.showDroneV3Path === 'boolean') out.showDroneV3Path = parsed.showDroneV3Path;

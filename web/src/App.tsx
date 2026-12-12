@@ -1079,8 +1079,21 @@ export const App: React.FC = () => {
       }
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+      const inputType = tag === 'INPUT' ? (target as HTMLInputElement).type.toLowerCase() : '';
+      const isNonTextInput =
+        tag === 'INPUT' &&
+        (inputType === 'range' || inputType === 'checkbox' || inputType === 'radio' || inputType === 'color');
+      if (
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        target?.isContentEditable ||
+        (tag === 'INPUT' && !isNonTextInput)
+      ) {
         return;
+      }
+      if (isNonTextInput) {
+        if (inputType === 'range' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return;
+        if ((inputType === 'checkbox' || inputType === 'radio') && e.key === ' ') return;
       }
       if (loaderOpen || exportOpen || recapOpen || bookmarksOpen || shortcutsOpen) {
         if (bookmarksOpen && e.key.toLowerCase() === 'b') setBookmarksOpen(false);

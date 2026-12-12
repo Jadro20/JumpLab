@@ -230,16 +230,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div className="grid grid-cols-1 gap-2">
               {(
                 [
-                  [
-                    'v1',
-                    'Drone v1 (Classic)',
-                    'Follows smoothly from behind',
-                  ],
-                  [
-                    'v2',
-                    'Drone v2 (Spiral + Wall-Safe)',
-                    'Backs out & leads vertical spirals/climbs with stricter wall & corner caution',
-                  ],
                   ['v3', 'Drone v3 (Director)', 'Wall buffer, runner distance zones and adjustable shot angle'],
                   ['v4', 'Drone v4 (Race)', 'Follow one player or first place with smooth handoffs and two-runner framing'],
                 ] as [DroneVersion, string, string][]
@@ -250,9 +240,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onClick={() => onChangeViewerSettings({ droneVersion: ver })}
                   className={`rounded border px-2.5 py-1.5 text-left transition ${
                     viewerSettings.droneVersion === ver
-                      ? ver === 'v2'
-                        ? 'border-cyan-500/60 bg-cyan-500/15 text-cyan-100'
-                        : 'border-emerald-500/60 bg-emerald-500/15 text-emerald-100'
+                      ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-100'
                       : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
                   }`}
                 >

@@ -1,7 +1,7 @@
 /**
  * Plan a replay-indexed camera from the recorded runner and the static BSP triangle BVH.
  * The worker chooses shots ahead of time, smooths the track and computes orientation.
- * V2 repairs the final flight segments for clearance and fits the player in the frame.
+ * Repairs the final flight segments for clearance and fits the player in the frame.
  * Playback can evaluate any fractional tick without integrating from the previous frame.
  */
 
@@ -25,7 +25,7 @@ import type { RacePlan } from './DroneRace';
 import type { SyncCameraCue } from './RunAnalytics';
 
 export type DronePreset = 'cinematic' | 'tight' | 'wide';
-export type DroneVersion = 'v1' | 'v2' | 'v3' | 'v4';
+export type DroneVersion = 'v3' | 'v4';
 
 export interface DronePlanConfig {
   preset: DronePreset;
@@ -82,7 +82,7 @@ export interface DroneTrackData {
   roll: Float32Array;
   fov: Float32Array;
   segId: Uint16Array;
-  /** Present on validated V2 polylines. A set bit cuts into that sample. */
+  /** A set bit cuts into that sample on the validated flight polyline. */
   flightCuts?: Uint8Array;
   smoothEdges?: Uint8Array;
   pacedTicks?: Float64Array;
@@ -151,15 +151,13 @@ const MAX_PITCH_RAD = 72 * DEG2RAD;
 const MAX_ROLL_RAD = 6 * DEG2RAD;
 
 // Lattice dimensions:
-//  v1: 12 azimuth × 5 elevation × 3 radius = 180 states
-//  v2: 12 azimuth × 5 elevation × 4 radius = 240 states (full 360° circle including 180° in-front lead-back for tight fast corridors!)
+//  12 azimuth × 5 elevation × 4 radius = 240 states (full 360° circle including 180° in-front lead-back for tight fast corridors!)
 const PHI_DEG = [-150, -110, -75, -45, -22, 0, 22, 45, 75, 110, 150, 180];
 const HOME_PHI_IDX = 5; // 0° directly behind player
 const THETA_DEG = [-12, 5, 20, 38, 58];
-const RAD_MULT_V1 = [0.65, 1.0, 1.35];
-const RAD_MULT_V2 = [0.75, 1.12, 1.60, 2.15];
 const N_PHI = PHI_DEG.length;
 const N_THETA = THETA_DEG.length;
+const N_RAD = 4;
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
@@ -193,17 +191,12 @@ export function solveDroneTrack(
   const tStartMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const N = input.ticks.length;
   const tickRate = input.tickRate || 200 / 3;
-  // V3 shares V2's prediction, replay cuts, smoothing and full-body framing.
   const v4 = cfg.version === 'v4';
-  const isV2 = cfg.version === 'v2' || cfg.version === 'v3' || v4;
-  const v3 = cfg.version === 'v3' || v4 ? resolveV3Tuning(cfg.preset, cfg.v3Tuning) : undefined;
-  if (v3) {
-    const scale = clamp(cfg.distanceScale, 0.5, 2);
-    v3.near = Math.max(V3_PLAYER_CLEARANCE + 8, v3.near * scale);
-    v3.far = Math.max(v3.near + 10, v3.far * scale);
-  }
-  const radMult = isV2 ? RAD_MULT_V2 : RAD_MULT_V1;
-  const nRad = radMult.length;
+  const v3 = resolveV3Tuning(cfg.preset, cfg.v3Tuning);
+  const scale = clamp(cfg.distanceScale, 0.5, 2);
+  v3.near = Math.max(V3_PLAYER_CLEARANCE + 8, v3.near * scale);
+  v3.far = Math.max(v3.near + 10, v3.far * scale);
+  const nRad = N_RAD;
   const nStates = N_PHI * N_THETA * nRad;
   const stateIndex = (p: number, t: number, r: number): number => (p * N_THETA + t) * nRad + r;
   const params = getPresetParams(cfg.preset, cfg.distanceScale);
@@ -216,8 +209,8 @@ export function solveDroneTrack(
   const outRoll = new Float32Array(N);
   const outFov = new Float32Array(N);
   const segId = new Uint16Array(N);
-  const smoothEdges = isV2 ? new Uint8Array(N).fill(collider?.nodeCount ? 0 : 1) : undefined;
-  const flightCuts = isV2 ? new Uint8Array(N) : undefined;
+  const smoothEdges = new Uint8Array(N).fill(collider?.nodeCount ? 0 : 1);
+  const flightCuts = new Uint8Array(N);
 
   if (N === 0) {
     return {
@@ -330,9 +323,9 @@ export function solveDroneTrack(
   // Solve each continuous segment independently
   for (const seg of segments) {
     const segLen = seg.end - seg.start + 1;
-    const guide = v3 && surveyDroneRoute(collider, v3, cfg.sections ?? [], input.ticks, tickRate,
+    const guide = surveyDroneRoute(collider, v3, cfg.sections ?? [], input.ticks, tickRate,
       seg.start, seg.end, tX, tY, tZ);
-    const radii = guide?.tuning.map(t => [Math.max(96,t.near*0.75),t.near,(t.near+t.far)/2,t.far]);
+    const radii = guide.tuning.map(t => [Math.max(96, t.near * 0.75), t.near, (t.near + t.far) / 2, t.far]);
     const segDurSec = tSec[seg.end] - tSec[seg.start];
     const isShortStatic = segLen <= 2 || segDurSec < 0.35;
 
@@ -350,7 +343,7 @@ export function solveDroneTrack(
     }
     const S = stageIndices.length;
 
-    // V2: Build pogo-filtered smooth player trajectory (`sX, sY, sZ`) for this segment!
+    // Build pogo-filtered smooth player trajectory (`sX, sY, sZ`) for this segment!
     // Vertical `sigma = 0.68s` completely erases 2Hz pogo bounce while tracking 1.5s-3s spiral climbs with zero lag!
     const smoothPX = new Float32Array(segLen);
     const smoothPY = new Float32Array(segLen);
@@ -361,7 +354,7 @@ export function solveDroneTrack(
       smoothPY[local] = tY[gIdx];
       smoothPZ[local] = tZ[gIdx];
     }
-    if (isV2 && !isShortStatic && segLen > 4) {
+    if (!isShortStatic && segLen > 4) {
       gaussianSmoothZeroPhase(smoothPX, Math.max(1.2, 0.28 * sps));
       gaussianSmoothZeroPhase(smoothPY, Math.max(2.0, 0.68 * sps));
       gaussianSmoothZeroPhase(smoothPZ, Math.max(1.2, 0.28 * sps));
@@ -388,27 +381,26 @@ export function solveDroneTrack(
     const stageVertVel = new Float32Array(S);
     // Fast tight-corridor risk weight [0..1] (anticipates pass-through flicks so drone commits behind OR in-front!)
     const corridorFastW = new Float32Array(S);
-    // V2 spiral / rapid-ascent / open-air shaft fields
+    // Spiral / rapid-ascent / open-air shaft fields
     const spiralW = new Float32Array(S);
-    const surgeW = new Float32Array(S);
     const openAirX = new Float32Array(S);
     const openAirZ = new Float32Array(S);
     const stageAnchorY = new Float32Array(S);
 
-    const fwdWinSamples = Math.max(4, Math.round((isV2 ? 0.95 : 0.6) * sps));
-    const lookWinSamples = Math.max(6, Math.round((isV2 ? 1.35 : 0.8) * sps));
+    const fwdWinSamples = Math.max(4, Math.round(0.95 * sps));
+    const lookWinSamples = Math.max(6, Math.round(1.35 * sps));
     const apexWinSamples = Math.max(12, Math.round(1.5 * sps));
     const spiralPastSamples = Math.max(3, Math.round(0.35 * sps));
     const spiralFutSamples = Math.max(8, Math.round(1.35 * sps));
-    const invTwoSigmaFwd2 = 1.0 / (2.0 * (isV2 ? 0.45 * 0.45 : 0.3 * 0.3));
+    const invTwoSigmaFwd2 = 1.0 / (2.0 * (0.45 * 0.45));
 
     for (let j = 0; j < S; j++) {
       const idx = stageIndices[j];
       const localJ = idx - seg.start;
       const tCur = tSec[idx];
-      stageAnchorY[j] = isV2 ? smoothPY[localJ] : tY[idx];
+      stageAnchorY[j] = smoothPY[localJ];
 
-      // Gaussian-weighted forward horizontal velocity over [0 .. +0.6s] (V2: +0.95s)
+      // Gaussian-weighted forward horizontal velocity over [0 .. +0.95s]
       let sumVx = 0, sumVz = 0, sumW = 0;
       const kEnd = Math.min(seg.end, idx + fwdWinSamples);
       for (let k = idx; k <= kEnd; k++) {
@@ -449,7 +441,7 @@ export function solveDroneTrack(
       dirX[j] = dx;
       dirZ[j] = dz;
 
-      // Non-causal look-ahead point L_i over [0 .. +0.8s] (V2: +1.35s)
+      // Non-causal look-ahead point L_i over [0 .. +1.35s]
       let mX = 0, mY = 0, mZ = 0, mCnt = 0;
       const lEnd = Math.min(seg.end, idx + lookWinSamples);
       for (let k = idx; k <= lEnd; k++) {
@@ -459,12 +451,12 @@ export function solveDroneTrack(
         mCnt++;
       }
       if (mCnt > 0) {
-        const leadFactor = isV2 ? 0.48 : 0.35;
+        const leadFactor = 0.48;
         let ox = (mX / mCnt - tX[idx]) * leadFactor;
-        let oy = (mY / mCnt - tY[idx]) * (isV2 ? 0.56 : 0.35);
+        let oy = (mY / mCnt - tY[idx]) * 0.56;
         let oz = (mZ / mCnt - tZ[idx]) * leadFactor;
         const oLen = Math.hypot(ox, oy, oz);
-        const maxLead = (isV2 ? 0.54 : 0.3) * params.r0;
+        const maxLead = 0.54 * params.r0;
         if (oLen > maxLead) {
           const sc = maxLead / oLen;
           ox *= sc;
@@ -480,8 +472,8 @@ export function solveDroneTrack(
         lookZ[j] = tZ[idx];
       }
 
-      // V2 non-causal Spiral & Rapid Vertical Climb detector over [-0.35s .. +1.35s]
-      if (isV2) {
+      // Non-causal Spiral & Rapid Vertical Climb detector over [-0.35s .. +1.35s]
+      {
         const spLo = Math.max(seg.start, idx - spiralPastSamples);
         const spHi = Math.min(seg.end, idx + spiralFutSamples);
         let pathXZ = 0;
@@ -525,7 +517,6 @@ export function solveDroneTrack(
         // Rapid vertical climb surge (lets drone elevate proactively instead of lagging below!)
         const riseSurge = smoothstep(210, 540, vertRise);
         const dropSurge = smoothstep(280, 680, vertDrop) * 0.65;
-        surgeW[j] = clamp(Math.max(riseSurge, dropSurge), 0, 1);
 
         const signedLeadY = vertRise >= vertDrop ? vertRise * 0.36 * riseSurge : -vertDrop * 0.22 * dropSurge;
         stageAnchorY[j] = smoothPY[localJ] + clamp(signedLeadY, -80, 260);
@@ -570,7 +561,7 @@ export function solveDroneTrack(
         const px = tX[idx];
         const pz = tZ[idx];
 
-        const rayRange = isV2 ? 440 : 256;
+        const rayRange = 440;
         let openSumX = 0;
         let openSumZ = 0;
 
@@ -589,18 +580,16 @@ export function solveDroneTrack(
               }
             }
           }
-          if (isV2) {
-            // Probe at elevated anchor height too when ascending so open-air vector sees shaft walls ahead!
-            let freeHigh = freeDist;
-            if (stageAnchorY[j] > h1 + 40) {
-              if (collider.raycast(px, stageAnchorY[j], pz, rx, 0, rz, rayRange, TRI_BLOCK_LOS, rayHit)) {
-                freeHigh = Math.min(freeHigh, rayHit.t);
-              }
+          // Probe at elevated anchor height too when ascending so open-air vector sees shaft walls ahead!
+          let freeHigh = freeDist;
+          if (stageAnchorY[j] > h1 + 40) {
+            if (collider.raycast(px, stageAnchorY[j], pz, rx, 0, rz, rayRange, TRI_BLOCK_LOS, rayHit)) {
+              freeHigh = Math.min(freeHigh, rayHit.t);
             }
-            const wOpen = freeHigh * freeHigh;
-            openSumX += rx * wOpen;
-            openSumZ += rz * wOpen;
           }
+          const wOpen = freeHigh * freeHigh;
+          openSumX += rx * wOpen;
+          openSumZ += rz * wOpen;
           if (r % 2 === 0) {
             if (collider.raycast(px, h0, pz, rx, 0, rz, minWallDist, TRI_BLOCK_LOS, rayHit)) {
               if (!rayHit.backface && rayHit.t < minWallDist) {
@@ -625,12 +614,10 @@ export function solveDroneTrack(
           }
         }
 
-        if (isV2) {
-          const openLen = Math.hypot(openSumX, openSumZ);
-          if (openLen > 1e-3) {
-            openAirX[j] = openSumX / openLen;
-            openAirZ[j] = openSumZ / openLen;
-          }
+        const openLen = Math.hypot(openSumX, openSumZ);
+        if (openLen > 1e-3) {
+          openAirX[j] = openSumX / openLen;
+          openAirZ[j] = openSumZ / openLen;
         }
 
         mwArr[j] = 1.0 - smoothstep(64, 192, minWallDist);
@@ -683,7 +670,6 @@ export function solveDroneTrack(
     const frameRightX = new Float32Array(S);
     const frameRightZ = new Float32Array(S);
     const stageThetaBias = new Float32Array(S);
-    const stageRadBoost = new Float32Array(S);
     const stageIsWallclimb = new Uint8Array(S);
 
     const rawBackAng = new Float32Array(S);
@@ -695,7 +681,6 @@ export function solveDroneTrack(
       let bx = -dirX[j];
       let bz = -dirZ[j];
       let thetaBias = 0;
-      let radBoost = 1.0;
 
       const wcRaw = mvArr[j] * mwArr[j];
       const wcBlend = smoothstep(0.2, 0.55, wcRaw);
@@ -734,32 +719,24 @@ export function solveDroneTrack(
         const vEnd = Math.min(seg.end, stageIndices[j] + fwdWinSamples);
         const isAscending = stageVertVel[j] > 150 || tY[vEnd] > tY[stageIndices[j]] + 120;
         thetaBias = (isAscending ? -15 : 8) * wcBlend;
-        radBoost = 1.0 + 0.3 * wcBlend;
       } else if (stageVertVel[j] < -800) {
         const diveBlend = smoothstep(-800, -1400, stageVertVel[j]);
         thetaBias = 10 * diveBlend;
-        radBoost = 1.0 + 0.1 * diveBlend;
       }
 
-      // V2: On fast spirals & vertical climbs (e.g. jump_apex jump 8), smoothly back out
-      // into open shaft air instead of chasing tightly behind a rapidly spinning runner!
-      if (isV2) {
-        const sp = spiralW[j];
-        const sg = surgeW[j];
-        const pullBack = Math.max(sp * 0.45, sg * 0.32);
-        radBoost = Math.max(radBoost, 1.0 + pullBack);
-
-        if (sp > 0.08) {
-          // Hold calm azimuth toward open shaft side (or previous calm heading if open-air is ambiguous)
-          const hasOpen = openAirX[j] !== 0 || openAirZ[j] !== 0;
-          const targetX = hasOpen ? openAirX[j] : prevBackX;
-          const targetZ = hasOpen ? openAirZ[j] : prevBackZ;
-          const holdBlend = sp * 0.78;
-          bx = bx * (1 - holdBlend) + targetX * holdBlend;
-          bz = bz * (1 - holdBlend) + targetZ * holdBlend;
-          // Level out pitch so ascending spirals are viewed cleanly across the shaft
-          thetaBias = thetaBias * (1 - sp * 0.65) + 8 * sp;
-        }
+      // On fast spirals & vertical climbs, smoothly hold azimuth toward open shaft air
+      // instead of chasing tightly behind a rapidly spinning runner!
+      const sp = spiralW[j];
+      if (sp > 0.08) {
+        // Hold calm azimuth toward open shaft side (or previous calm heading if open-air is ambiguous)
+        const hasOpen = openAirX[j] !== 0 || openAirZ[j] !== 0;
+        const targetX = hasOpen ? openAirX[j] : prevBackX;
+        const targetZ = hasOpen ? openAirZ[j] : prevBackZ;
+        const holdBlend = sp * 0.78;
+        bx = bx * (1 - holdBlend) + targetX * holdBlend;
+        bz = bz * (1 - holdBlend) + targetZ * holdBlend;
+        // Level out pitch so ascending spirals are viewed cleanly across the shaft
+        thetaBias = thetaBias * (1 - sp * 0.65) + 8 * sp;
       }
 
       const bLen = Math.hypot(bx, bz);
@@ -782,18 +759,14 @@ export function solveDroneTrack(
       }
       rawBackAng[j] = ang;
       stageThetaBias[j] = thetaBias;
-      stageRadBoost[j] = radBoost;
     }
 
-    // Zero-phase smooth the drone frame azimuth & biases (V2 uses calmer 0.55s smoothing + smoothed vertical anchor lead)
+    // Zero-phase smooth the drone frame azimuth, pitch bias, and vertical anchor lead
     if (S > 3) {
-      const frameSigmaStages = Math.max(1.5, (isV2 ? 0.55 : 0.3) / Math.max(0.015, dtStage));
+      const frameSigmaStages = Math.max(1.5, 0.55 / Math.max(0.015, dtStage));
       gaussianSmoothZeroPhase(rawBackAng, frameSigmaStages);
       gaussianSmoothZeroPhase(stageThetaBias, frameSigmaStages);
-      gaussianSmoothZeroPhase(stageRadBoost, frameSigmaStages);
-      if (isV2) {
-        gaussianSmoothZeroPhase(stageAnchorY, Math.max(1.5, 0.35 / Math.max(0.015, dtStage)));
-      }
+      gaussianSmoothZeroPhase(stageAnchorY, Math.max(1.5, 0.35 / Math.max(0.015, dtStage)));
     }
 
     for (let j = 0; j < S; j++) {
@@ -807,7 +780,6 @@ export function solveDroneTrack(
     }
 
     // Candidate world position helper
-    const spiralMinBaseR0 = 245 * Math.max(0.5, Math.min(2.0, cfg.distanceScale));
     const computeCandidatePos = (
       j: number,
       pIdx: number,
@@ -818,21 +790,17 @@ export function solveDroneTrack(
       const idx = stageIndices[j];
       const phi = PHI_DEG[pIdx] * DEG2RAD;
       const theta = clamp(THETA_DEG[tIdx] + stageThetaBias[j], -35, 68) * DEG2RAD;
-      const baseR =
-        isV2 && params.r0 < spiralMinBaseR0
-          ? params.r0 + (spiralMinBaseR0 - params.r0) * Math.max(spiralW[j], surgeW[j] * 0.8)
-          : params.r0;
-      const dist = radii ? radii[idx-seg.start][rIdx] : baseR * radMult[rIdx] * stageRadBoost[j];
+      const localJ = idx - seg.start;
+      const dist = radii[localJ][rIdx];
       const cosT = Math.cos(theta);
       const sinT = Math.sin(theta);
       const cosP = Math.cos(phi);
       const sinP = Math.sin(phi);
       const hx = cosP * frameBackX[j] + sinP * frameRightX[j];
       const hz = cosP * frameBackZ[j] + sinP * frameRightZ[j];
-      const localJ = idx - seg.start;
-      out[0] = (isV2 ? smoothPX[localJ] : tX[idx]) + dist * cosT * hx;
-      out[1] = (isV2 ? stageAnchorY[j] : tY[idx]) + dist * sinT;
-      out[2] = (isV2 ? smoothPZ[localJ] : tZ[idx]) + dist * cosT * hz;
+      out[0] = smoothPX[localJ] + dist * cosT * hx;
+      out[1] = stageAnchorY[j] + dist * sinT;
+      out[2] = smoothPZ[localJ] + dist * cosT * hz;
     };
 
     const candPos: [number, number, number] = [0, 0, 0];
@@ -893,7 +861,7 @@ export function solveDroneTrack(
         const cosH = clamp((relAx * relBx + relAz * relBz) / (hALen * hBLen), -1, 1);
         if (cosH < 0.25) {
           const f = 0.25 - cosH;
-          passPenalty += (isV2 ? 520 : 180) * f * f;
+          passPenalty += 520 * f * f;
         }
       }
       const dRx = relBx - relAx, dRy = relBy - relAy, dRz = relBz - relAz;
@@ -906,69 +874,48 @@ export function solveDroneTrack(
       );
       if (minRelDist < 92) {
         const p = (92 - minRelDist) / 48;
-        passPenalty += (isV2 ? 950 : 320) * p * p;
+        passPenalty += 950 * p * p;
       }
-      if (v3 && minRelDist < V3_PLAYER_CLEARANCE) passPenalty += 1e7;
+      if (minRelDist < V3_PLAYER_CLEARANCE) passPenalty += 1e7;
 
-      return (
-        (isV2
-          ? 7.5 * mNorm * mNorm + 5.5 * aNorm * aNorm
-          : 4.0 * mNorm * mNorm + 3.0 * aNorm * aNorm) + passPenalty
-      );
+      return 7.5 * mNorm * mNorm + 5.5 * aNorm * aNorm + passPenalty;
     };
 
     // Unary cost U(j, s) — runs closestPoint BEFORE classifyPoint (~3x speedup!)
     const evalUnary = (j: number, pIdx: number, tIdx: number, rIdx: number): number => {
       const idx = stageIndices[j];
-      const shot = guide?.tuning[idx-seg.start];
+      const shot = guide.tuning[idx - seg.start];
       const tx = tX[idx], ty = tY[idx], tz = tZ[idx];
       computeCandidatePos(j, pIdx, tIdx, rIdx, candPos);
       const cx = candPos[0], cy = candPos[1], cz = candPos[2];
 
       const phiDeg = PHI_DEG[pIdx];
       const thetaDeg = THETA_DEG[tIdx];
-      const rMultVal = radMult[rIdx];
 
-      // V2 relaxes behind-player azimuth force during spirals & prefers backing out (`prefRad > 1.0`)
-      const sp = isV2 ? spiralW[j] : 0;
-      const sg = isV2 ? surgeW[j] : 0;
+      // Relax behind-player azimuth force during spirals
+      const sp = spiralW[j];
       const cf = corridorFastW[j];
       const speedBias = (1.0 + 2.0 * smoothstep(400, 1200, stageHorizSpd[j])) * (1.0 - 0.65 * sp);
-      const prefRad = isV2 ? 1.05 + 0.68 * Math.max(sp, sg * 0.8) : 1.0;
 
-      // Outside fast tight corridors, strongly prefer behind (0°).
+      // Outside fast tight corridors, strongly prefer the configured orbit angle.
       // Inside fast tight corridors, commit cleanly to axial behind (0°) OR in-front (180°)
       // and strongly penalize sideways angles (±45°..±135°) where the player flashes past the lens!
       const phiRad = phiDeg * DEG2RAD;
       const sinPhi = Math.abs(Math.sin(phiRad));
-      const angleError = v3 ? ((phiDeg - v3.angle + 540) % 360) - 180 : phiDeg;
+      const angleError = ((phiDeg - v3.angle + 540) % 360) - 180;
       const normalPhiPen = (angleError / 60) * (angleError / 60);
       const axialPhiPen =
         3.6 * sinPhi * sinPhi + (Math.cos(phiRad) < 0 ? 1.15 : 0.0);
       const phiPen = normalPhiPen * (1.0 - cf) + axialPhiPen * cf;
 
-      const eCorrAxial = cf * (isV2 ? 240.0 : 110.0) * sinPhi * sinPhi;
-
-      // Enforce minimal camera-to-player distance so the drone never gets cramped or clipped by the runner
+      const eCorrAxial = cf * 240.0 * sinPhi * sinPhi;
       const candDist = Math.hypot(cx - tx, cy - ty, cz - tz);
-      const minComfortDist = isV2 ? 132 : 104;
-      const minHardDist = isV2 ? 104 : 84;
-      let eMinDist = 0;
-      if (candDist < minComfortDist) {
-        const dRatio = (minComfortDist - candDist) / 48;
-        eMinDist = (isV2 ? 320 : 140) * dRatio * dRatio;
-        if (candDist < minHardDist) {
-          const hRatio = (minHardDist - candDist) / 28;
-          eMinDist += (isV2 ? 1800 : 650) * hRatio * hRatio;
-        }
-      }
 
       const ePref =
         speedBias * 8.0 * phiPen +
         eCorrAxial +
-        (shot ? distanceCost(candDist, shot) : eMinDist) +
-        6.0 * ((thetaDeg - params.thetaPrefDeg) / 30) * ((thetaDeg - params.thetaPrefDeg) / 30) +
-        (v3 ? 0 : (isV2 ? 12.0 : 10.0) * (rMultVal - prefRad) * (rMultVal - prefRad));
+        distanceCost(candDist, shot) +
+        6.0 * ((thetaDeg - params.thetaPrefDeg) / 30) * ((thetaDeg - params.thetaPrefDeg) / 30);
 
       const lx = lookX[j] + (apexX[j] - lookX[j]) * (0.45 * mvArr[j]);
       const ly = lookY[j] + (apexY[j] - lookY[j]) * (0.45 * mvArr[j]);
@@ -986,32 +933,26 @@ export function solveDroneTrack(
         const dzC = cz - corrZ[corrJ];
         const lat = dxC * -dirZ[corrJ] + dzC * dirX[corrJ];
         const norm = lat / corrHalfW[corrJ];
-        eCorr = (isV2 ? 55.0 : 30.0) * norm * norm;
+        eCorr = 55.0 * norm * norm;
       }
 
       if (!collider || collider.nodeCount === 0) {
         return ePref + ePitch + eCorr;
       }
 
-      // 1. Wall clearance FIRST (fast AABB-pruned query; V2 uses wide 148u comfort + strict 52u wall caution!)
-      const comfortZone = shot?.wallBuffer ?? (isV2 ? 148 : 80);
+      // 1. Wall clearance FIRST (fast AABB-pruned query)
+      const comfortZone = shot.wallBuffer;
       let clearance = comfortZone;
       let hasClearFrontNeighbor = false;
-      let eTightWall = 0;
       if (collider.closestPoint(cx, cy, cz, comfortZone, TRI_COLLIDE, cpHit)) {
         clearance = cpHit.dist;
         const isSolid = (cpHit.flags & TRI_SOFT_LOS) === 0;
         if (isSolid && !cpHit.front) {
           return 1e6 + ePref;
         }
-        const minClear = v3 ? 24 : isSolid ? (isV2 ? 32 : 26) : 12;
+        const minClear = 24;
         if (clearance < minClear) {
-          return 1e6 + (minClear - clearance) * (isV2 ? 1500 : 500) + ePref;
-        }
-        if (isV2 && isSolid && clearance < 54) {
-          // Steep wall-caution barrier so V2 stays well clear of walls, corners & ceilings whenever space exists
-          const pen = (54 - clearance) / 22;
-          eTightWall = 7500 * pen * pen;
+          return 1e6 + (minClear - clearance) * 1500 + ePref;
         }
         if (isSolid && cpHit.front) {
           hasClearFrontNeighbor = true;
@@ -1023,8 +964,7 @@ export function solveDroneTrack(
         return 1e6 + ePref;
       }
 
-      const cRatio = (comfortZone - clearance) / comfortZone;
-      const eClear = shot ? wallCost(clearance, shot) : (isV2 ? 320.0 : 75.0) * cRatio * cRatio + eTightWall;
+      const eClear = wallCost(clearance, shot);
 
       // 3. Hard Line-of-Sight to player torso
       if (!collider.hasLineOfSight(cx, cy, cz, tx, ty, tz, TRI_BLOCK_LOS)) {
@@ -1288,18 +1228,18 @@ export function solveDroneTrack(
     };
     fillStagePositions(0, S - 1);
 
-    // Re-solve ±3s windows around any wall-crossing transition edge (V2 sweeps 3 thick-capsule sub-points!)
+    // Re-solve ±3s windows around any wall-crossing transition edge (sweeps 3 thick-capsule sub-points)
     if (collider && collider.nodeCount > 0 && S > 2) {
       const blockedEdges = new Set<number>();
       const windowStages = Math.max(8, Math.round(3.0 / Math.max(0.015, dtStage)));
-      const maxPasses = isV2 ? 6 : 3;
+      const maxPasses = 6;
       for (let pass = 0; pass < maxPasses; pass++) {
         let badJ = -1;
         for (let j = 1; j < S; j++) {
           const x0 = stageCamX[j - 1], y0 = stageCamY[j - 1], z0 = stageCamZ[j - 1];
           const x1 = stageCamX[j], y1 = stageCamY[j], z1 = stageCamZ[j];
           let blocked = !collider.hasLineOfSight(x0, y0, z0, x1, y1, z1, TRI_COLLIDE);
-          if (!blocked && isV2) {
+          if (!blocked) {
             for (let sub = 1; sub <= 3; sub++) {
               const sf = sub * 0.25;
               const mx = x0 + (x1 - x0) * sf;
@@ -1355,8 +1295,8 @@ export function solveDroneTrack(
       }
     }
 
-    // Odd-reflected zero-phase Gaussian smoothing (V2 uses wider 1.25× crane smoothing)
-    const sigmaPosSamples = Math.max(1.2, params.sigmaPosSec * (isV2 ? 1.25 : 1.0) * sps);
+    // Odd-reflected zero-phase Gaussian smoothing (1.25× crane smoothing)
+    const sigmaPosSamples = Math.max(1.2, params.sigmaPosSec * 1.25 * sps);
     if (!isShortStatic && segLen > 4) {
       gaussianSmoothZeroPhase(segX, sigmaPosSamples);
       gaussianSmoothZeroPhase(segY, sigmaPosSamples);
@@ -1364,8 +1304,7 @@ export function solveDroneTrack(
     }
 
     // Iterative BVH boom-raycast + spherePushOut + distance clamp + light re-smooth
-    const minDist = isV2 ? 104 : 84;
-    const defaultMaxDist = (isV2 ? 2.45 : 1.6) * params.r0;
+    const minDist = 104;
 
     const projectAllSamples = (pushRadius: number, boomMargin: number, doBoom: boolean): number => {
       let maxCorr = 0;
@@ -1374,7 +1313,7 @@ export function solveDroneTrack(
         const tx = tX[gIdx], ty = tY[gIdx], tz = tZ[gIdx];
         let cx = segX[local], cy = segY[local], cz = segZ[local];
         const origX = cx, origY = cy, origZ = cz;
-        const maxDist = guide ? guide.tuning[local].far * 1.5 : defaultMaxDist;
+        const maxDist = guide.tuning[local].far * 1.5;
 
         if (collider && collider.nodeCount > 0) {
           // a) Safe boom raycast from torso -> camera (NEVER pushes past hit.t!)
@@ -1406,7 +1345,6 @@ export function solveDroneTrack(
 
           // c) If still classified SOLID/VOID or sitting behind a solid backface (thin corner/pillar), rescue into playable volume
           const insideBackface =
-            isV2 &&
             collider.closestPoint(cx, cy, cz, pushRadius, TRI_COLLIDE, cpHit) &&
             (cpHit.flags & TRI_SOFT_LOS) === 0 &&
             !cpHit.front;
@@ -1468,132 +1406,109 @@ export function solveDroneTrack(
     };
 
     if (collider && collider.nodeCount > 0) {
-      if (isV2) {
-        // Blend toward the smoothed positions while preserving clearance at the recorded samples.
-        const isWallSafe = (
-          px: number,
-          py: number,
-          pz: number,
-          minSolidClear: number,
-          tx: number,
-          ty: number,
-          tz: number,
-        ): boolean => {
-          if (collider.closestPoint(px, py, pz, minSolidClear, TRI_COLLIDE, cpHit)) {
-            if ((cpHit.flags & TRI_SOFT_LOS) === 0 && (!cpHit.front || cpHit.dist < minSolidClear)) {
-              return false;
-            }
+      // Blend toward the smoothed positions while preserving clearance at the recorded samples.
+      const isWallSafe = (
+        px: number,
+        py: number,
+        pz: number,
+        minSolidClear: number,
+        tx: number,
+        ty: number,
+        tz: number,
+      ): boolean => {
+        if (collider.closestPoint(px, py, pz, minSolidClear, TRI_COLLIDE, cpHit)) {
+          if ((cpHit.flags & TRI_SOFT_LOS) === 0 && (!cpHit.front || cpHit.dist < minSolidClear)) {
+            return false;
           }
-          if (collider.classifyPoint(px, py, pz) !== POINT_OPEN) return false;
-          if (!collider.hasLineOfSight(tx, ty, tz, px, py, pz, TRI_BLOCK_LOS)) return false;
-          return true;
-        };
+        }
+        if (collider.classifyPoint(px, py, pz) !== POINT_OPEN) return false;
+        if (!collider.hasLineOfSight(tx, ty, tz, px, py, pz, TRI_BLOCK_LOS)) return false;
+        return true;
+      };
 
-        const tmpSX = new Float32Array(segLen);
-        const tmpSY = new Float32Array(segLen);
-        const tmpSZ = new Float32Array(segLen);
-        const wallConstrainedSmooth = (sigmaSec: number, minClear: number) => {
-          if (isShortStatic || segLen <= 4) return;
-          tmpSX.set(segX);
-          tmpSY.set(segY);
-          tmpSZ.set(segZ);
-          const sig = Math.max(0.9, sigmaSec * sps);
-          gaussianSmoothZeroPhase(tmpSX, sig);
-          gaussianSmoothZeroPhase(tmpSY, sig);
-          gaussianSmoothZeroPhase(tmpSZ, sig);
+      const tmpSX = new Float32Array(segLen);
+      const tmpSY = new Float32Array(segLen);
+      const tmpSZ = new Float32Array(segLen);
+      const wallConstrainedSmooth = (sigmaSec: number, minClear: number) => {
+        if (isShortStatic || segLen <= 4) return;
+        tmpSX.set(segX);
+        tmpSY.set(segY);
+        tmpSZ.set(segZ);
+        const sig = Math.max(0.9, sigmaSec * sps);
+        gaussianSmoothZeroPhase(tmpSX, sig);
+        gaussianSmoothZeroPhase(tmpSY, sig);
+        gaussianSmoothZeroPhase(tmpSZ, sig);
 
-          for (let local = 0; local < segLen; local++) {
-            const gIdx = seg.start + local;
-            const tx = tX[gIdx], ty = tY[gIdx], tz = tZ[gIdx];
-            const ox = segX[local], oy = segY[local], oz = segZ[local];
-            const sx = tmpSX[local], sy = tmpSY[local], sz = tmpSZ[local];
-            if (isWallSafe(sx, sy, sz, minClear, tx, ty, tz)) {
-              segX[local] = sx;
-              segY[local] = sy;
-              segZ[local] = sz;
-            } else {
-              // Accept the smoothest partial blend along [safe -> smooth] that stays strictly wall-free!
-              let loA = 0.0;
-              let hiA = 1.0;
-              for (let b = 0; b < 4; b++) {
-                const midA = (loA + hiA) * 0.5;
-                const bx = ox + (sx - ox) * midA;
-                const by = oy + (sy - oy) * midA;
-                const bz = oz + (sz - oz) * midA;
-                if (isWallSafe(bx, by, bz, minClear, tx, ty, tz)) {
-                  loA = midA;
-                } else {
-                  hiA = midA;
-                }
-              }
-              if (loA > 0.01) {
-                segX[local] = ox + (sx - ox) * loA;
-                segY[local] = oy + (sy - oy) * loA;
-                segZ[local] = oz + (sz - oz) * loA;
+        for (let local = 0; local < segLen; local++) {
+          const gIdx = seg.start + local;
+          const tx = tX[gIdx], ty = tY[gIdx], tz = tZ[gIdx];
+          const ox = segX[local], oy = segY[local], oz = segZ[local];
+          const sx = tmpSX[local], sy = tmpSY[local], sz = tmpSZ[local];
+          if (isWallSafe(sx, sy, sz, minClear, tx, ty, tz)) {
+            segX[local] = sx;
+            segY[local] = sy;
+            segZ[local] = sz;
+          } else {
+            // Accept the smoothest partial blend along [safe -> smooth] that stays strictly wall-free!
+            let loA = 0.0;
+            let hiA = 1.0;
+            for (let b = 0; b < 4; b++) {
+              const midA = (loA + hiA) * 0.5;
+              const bx = ox + (sx - ox) * midA;
+              const by = oy + (sy - oy) * midA;
+              const bz = oz + (sz - oz) * midA;
+              if (isWallSafe(bx, by, bz, minClear, tx, ty, tz)) {
+                loA = midA;
+              } else {
+                hiA = midA;
               }
             }
-          }
-        };
-
-        const pushMidpointCorners = (midRadius: number) => {
-          for (let local = 0; local < segLen - 1; local++) {
-            const mx = (segX[local] + segX[local + 1]) * 0.5;
-            const my = (segY[local] + segY[local + 1]) * 0.5;
-            const mz = (segZ[local] + segZ[local + 1]) * 0.5;
-            if (
-              collider.closestPoint(mx, my, mz, midRadius, TRI_COLLIDE, cpHit) &&
-              (cpHit.flags & TRI_SOFT_LOS) === 0 &&
-              (!cpHit.front || cpHit.dist < midRadius)
-            ) {
-              pushBuf[0] = mx;
-              pushBuf[1] = my;
-              pushBuf[2] = mz;
-              collider.spherePushOut(pushBuf, midRadius + 4, 4);
-              const dx = pushBuf[0] - mx;
-              const dy = pushBuf[1] - my;
-              const dz = pushBuf[2] - mz;
-              segX[local] += dx * 0.75;
-              segY[local] += dy * 0.75;
-              segZ[local] += dz * 0.75;
-              segX[local + 1] += dx * 0.75;
-              segY[local + 1] += dy * 0.75;
-              segZ[local + 1] += dz * 0.75;
+            if (loA > 0.01) {
+              segX[local] = ox + (sx - ox) * loA;
+              segY[local] = oy + (sy - oy) * loA;
+              segZ[local] = oz + (sz - oz) * loA;
             }
           }
-        };
-
-        const sigmas = [0.36, 0.24, 0.16, 0.10, 0.06];
-        for (let it = 0; it < sigmas.length; it++) {
-          projectAllSamples(32, 36, true);
-          pushMidpointCorners(24);
-          wallConstrainedSmooth(sigmas[it], 28);
         }
-        // Final gentle wall-clear polish (only touches points still <28u, then micro wall-constrained smooth)
-        projectAllSamples(28, 32, false);
-        wallConstrainedSmooth(0.05, 26);
-      } else {
-        for (let it = 0; it < 4; it++) {
-          const maxCorr = projectAllSamples(24, 28, true);
-          if (maxCorr < 1.0) break;
-          if (!isShortStatic && segLen > 4) {
-            const lightSigma = Math.max(1.0, sigmaPosSamples / 3);
-            gaussianSmoothZeroPhase(segX, lightSigma);
-            gaussianSmoothZeroPhase(segY, lightSigma);
-            gaussianSmoothZeroPhase(segZ, lightSigma);
+      };
+
+      const pushMidpointCorners = (midRadius: number) => {
+        for (let local = 0; local < segLen - 1; local++) {
+          const mx = (segX[local] + segX[local + 1]) * 0.5;
+          const my = (segY[local] + segY[local + 1]) * 0.5;
+          const mz = (segZ[local] + segZ[local + 1]) * 0.5;
+          if (
+            collider.closestPoint(mx, my, mz, midRadius, TRI_COLLIDE, cpHit) &&
+            (cpHit.flags & TRI_SOFT_LOS) === 0 &&
+            (!cpHit.front || cpHit.dist < midRadius)
+          ) {
+            pushBuf[0] = mx;
+            pushBuf[1] = my;
+            pushBuf[2] = mz;
+            collider.spherePushOut(pushBuf, midRadius + 4, 4);
+            const dx = pushBuf[0] - mx;
+            const dy = pushBuf[1] - my;
+            const dz = pushBuf[2] - mz;
+            segX[local] += dx * 0.75;
+            segY[local] += dy * 0.75;
+            segZ[local] += dz * 0.75;
+            segX[local + 1] += dx * 0.75;
+            segY[local + 1] += dy * 0.75;
+            segZ[local + 1] += dz * 0.75;
           }
         }
-        // Smooth final pass: gentle micro-smooth followed by strict 22u wall clearance + solid-corner rescue
-        if (!isShortStatic && segLen > 4) {
-          const microSigma = Math.max(0.8, Math.min(2.0, 0.08 * sps));
-          gaussianSmoothZeroPhase(segX, microSigma);
-          gaussianSmoothZeroPhase(segY, microSigma);
-          gaussianSmoothZeroPhase(segZ, microSigma);
-        }
-        projectAllSamples(22, 26, false);
+      };
+
+      const sigmas = [0.36, 0.24, 0.16, 0.10, 0.06];
+      for (let it = 0; it < sigmas.length; it++) {
+        projectAllSamples(32, 36, true);
+        pushMidpointCorners(24);
+        wallConstrainedSmooth(sigmas[it], 28);
       }
-    }
+      // Final gentle wall-clear polish (only touches points still <28u, then micro wall-constrained smooth)
+      projectAllSamples(28, 32, false);
+      wallConstrainedSmooth(0.05, 26);
 
-    if (flightCuts && collider?.nodeCount) {
       repairDroneFlight(collider, seg.start, segX, segY, segZ, tX, tY, tZ, tSec, flightCuts, smoothEdges, v3, guide, v4, race?.frames);
     }
 
@@ -1628,10 +1543,10 @@ export function solveDroneTrack(
       let targetY = ly0 + (ay0 - ly0) * mixA;
       let targetZ = lz0 + (az0 - lz0) * mixA;
 
-      // Guarantee target lead keeps actual/pogo-smoothed player inside central safe zone
-      const basePx = isV2 ? smoothPX[local] : tX[gIdx];
-      const basePy = isV2 ? smoothPY[local] : tY[gIdx];
-      const basePz = isV2 ? smoothPZ[local] : tZ[gIdx];
+      // Guarantee target lead keeps pogo-smoothed player inside central safe zone
+      const basePx = smoothPX[local];
+      const basePy = smoothPY[local];
+      const basePz = smoothPZ[local];
       const toPx = basePx - segX[local];
       const toPy = basePy - segY[local];
       const toPz = basePz - segZ[local];
@@ -1640,7 +1555,7 @@ export function solveDroneTrack(
       const leadDy = targetY - basePy;
       const leadDz = targetZ - basePz;
       const leadDist = Math.hypot(leadDx, leadDy, leadDz);
-      const maxSafeLead = distP * (isV2 ? 0.24 : 0.24);
+      const maxSafeLead = distP * 0.24;
       if (leadDist > maxSafeLead && leadDist > 1e-3) {
         const sc = maxSafeLead / leadDist;
         targetX = basePx + leadDx * sc;
@@ -1686,7 +1601,7 @@ export function solveDroneTrack(
 
     // Smooth yaw, pitch, FOV zero-phase (time-normalized using `sps`)
     if (!isShortStatic && segLen > 4) {
-      const angSigma = Math.max(1.2, (isV2 ? 0.30 : 0.28) * sps);
+      const angSigma = Math.max(1.2, 0.30 * sps);
       gaussianSmoothZeroPhase(segYaw, angSigma);
       gaussianSmoothZeroPhase(segPitch, angSigma);
       gaussianSmoothZeroPhase(segFov, Math.max(1.5, 0.5 * sps));
@@ -1695,11 +1610,11 @@ export function solveDroneTrack(
       }
     }
 
-    if (isV2) {
-      // V2 Silky Soft-Deadzone Frustum Guard + Smooth Close-Quarters FOV Assist:
-      // 1. Generous central deadzone lets pogos & small strafes bounce naturally inside the frame with ZERO camera bobbing!
-      // 2. Excess corrections are ALWAYS zero-phase Gaussian smoothed -> zero mechanical kinks, zero angular whip!
-      const v2MaxPitch = 76 * DEG2RAD;
+    // Silky Soft-Deadzone Frustum Guard + Smooth Close-Quarters FOV Assist:
+    // 1. Generous central deadzone lets pogos & small strafes bounce naturally inside the frame with ZERO camera bobbing!
+    // 2. Excess corrections are ALWAYS zero-phase Gaussian smoothed -> zero mechanical kinks, zero angular whip!
+    {
+      const guardMaxPitch = 76 * DEG2RAD;
       const corrYaw = new Float32Array(segLen);
       const corrPitch = new Float32Array(segLen);
 
@@ -1746,7 +1661,7 @@ export function solveDroneTrack(
           const maxPitchOff = Math.max(0.03, Math.min(14 * DEG2RAD, vHalf * 0.86 - bodyAngV));
           const maxYawOff = Math.max(0.04, Math.min(18 * DEG2RAD, hHalf * 0.84 - bodyAngH));
 
-          const exactPitch = clamp(Math.atan2(pdy, Math.max(1e-3, pHoriz)), -v2MaxPitch, v2MaxPitch);
+          const exactPitch = clamp(Math.atan2(pdy, Math.max(1e-3, pHoriz)), -guardMaxPitch, guardMaxPitch);
           const pErr = segPitch[local] - exactPitch;
           if (pErr > maxPitchOff) corrPitch[local] = -(pErr - maxPitchOff);
           else if (pErr < -maxPitchOff) corrPitch[local] = -(pErr + maxPitchOff);
@@ -1770,22 +1685,7 @@ export function solveDroneTrack(
         }
         for (let local = 0; local < segLen; local++) {
           segYaw[local] += corrYaw[local];
-          segPitch[local] = clamp(segPitch[local] + corrPitch[local], -v2MaxPitch, v2MaxPitch);
-        }
-      }
-    } else if (segLen > 1) {
-      // V1 gentle angular rate limiter (<= 115°/s)
-      const maxRateRad = 115 * DEG2RAD;
-      for (let local = 1; local < segLen; local++) {
-        const dt = Math.max(0.01, tSec[seg.start + local] - tSec[seg.start + local - 1]);
-        const maxStep = maxRateRad * dt;
-        const dyaw = segYaw[local] - segYaw[local - 1];
-        const dpitch = segPitch[local] - segPitch[local - 1];
-        const step = Math.hypot(dyaw, dpitch);
-        if (step > maxStep && step > 1e-5) {
-          const sc = maxStep / step;
-          segYaw[local] = segYaw[local - 1] + dyaw * sc;
-          segPitch[local] = clamp(segPitch[local - 1] + dpitch * sc, -MAX_PITCH_RAD, MAX_PITCH_RAD);
+          segPitch[local] = clamp(segPitch[local] + corrPitch[local], -guardMaxPitch, guardMaxPitch);
         }
       }
     }
@@ -1823,12 +1723,10 @@ export function solveDroneTrack(
       framingPose.pitch = segPitch[local];
       framingPose.roll = segRoll[local];
       framingPose.fov = segFov[local];
-      if (isV2) {
-        frameDronePlayer(framingPose, tX[gIdx], input.originZ[gIdx], tZ[gIdx], headY[gIdx] + 2, 16 / 9);
-        if (local > 0) {
-          const delta = framingPose.yaw - outYaw[gIdx-1];
-          framingPose.yaw = outYaw[gIdx-1] + Math.atan2(Math.sin(delta), Math.cos(delta));
-        }
+      frameDronePlayer(framingPose, tX[gIdx], input.originZ[gIdx], tZ[gIdx], headY[gIdx] + 2, 16 / 9);
+      if (local > 0) {
+        const delta = framingPose.yaw - outYaw[gIdx - 1];
+        framingPose.yaw = outYaw[gIdx - 1] + Math.atan2(Math.sin(delta), Math.cos(delta));
       }
       outYaw[gIdx] = framingPose.yaw;
       outPitch[gIdx] = framingPose.pitch;
@@ -1837,24 +1735,22 @@ export function solveDroneTrack(
     }
     // Spread an edge-of-frame correction into the available lead-in and exit time.
     // Each relaxation still has to fit the body from the finalized camera position.
-    if (flightCuts) {
-      for (let pass = 0; pass < 12; pass++) {
-        for (let local = 1; local < segLen - 1; local++) {
-          const i = seg.start + local;
-          if (flightCuts[i] || flightCuts[i + 1]) continue;
-          const t = (tSec[i] - tSec[i - 1]) / Math.max(0.001, tSec[i + 1] - tSec[i - 1]);
-          framingPose.x = outX[i];
-          framingPose.y = outY[i];
-          framingPose.z = outZ[i];
-          framingPose.yaw = outYaw[i - 1] + t * (outYaw[i + 1] - outYaw[i - 1]);
-          framingPose.pitch = outPitch[i - 1] + t * (outPitch[i + 1] - outPitch[i - 1]);
-          framingPose.roll = outRoll[i];
-          framingPose.fov = outFov[i];
-          frameDronePlayer(framingPose, tX[i], input.originZ[i], tZ[i], headY[i] + 2, 16 / 9);
-          outYaw[i] = framingPose.yaw;
-          outPitch[i] = framingPose.pitch;
-          outFov[i] = framingPose.fov;
-        }
+    for (let pass = 0; pass < 12; pass++) {
+      for (let local = 1; local < segLen - 1; local++) {
+        const i = seg.start + local;
+        if (flightCuts[i] || flightCuts[i + 1]) continue;
+        const t = (tSec[i] - tSec[i - 1]) / Math.max(0.001, tSec[i + 1] - tSec[i - 1]);
+        framingPose.x = outX[i];
+        framingPose.y = outY[i];
+        framingPose.z = outZ[i];
+        framingPose.yaw = outYaw[i - 1] + t * (outYaw[i + 1] - outYaw[i - 1]);
+        framingPose.pitch = outPitch[i - 1] + t * (outPitch[i + 1] - outPitch[i - 1]);
+        framingPose.roll = outRoll[i];
+        framingPose.fov = outFov[i];
+        frameDronePlayer(framingPose, tX[i], input.originZ[i], tZ[i], headY[i] + 2, 16 / 9);
+        outYaw[i] = framingPose.yaw;
+        outPitch[i] = framingPose.pitch;
+        outFov[i] = framingPose.fov;
       }
     }
   }
@@ -1880,14 +1776,14 @@ export function solveDroneTrack(
       p99AngularVelDeg: 0, wallclimbTicks: totalWallclimbTicks, segmentCount: segments.length, solveMs: 0,
     },
   };
-  if (isV2) plan.pacedTicks = planFlightTiming(plan, tickRate, race);
+  plan.pacedTicks = planFlightTiming(plan, tickRate, race);
   const measured = v4 ? solveV4Aim(plan, input, collider, race, tick => {
     evaluateDroneTrack(plan, tick, framingPose);
     return framingPose;
   }) : plan;
 
   // Quantitative quality metrics using REAL time deltas `tSec[i] - tSec[i-1]`
-  // Evaluate the same body box and projection used for V2 framing.
+  // Evaluate the same body box and projection used for framing.
   let checked = 0;
   let openCount = 0;
   let losCount = 0;
@@ -1926,7 +1822,7 @@ export function solveDroneTrack(
       outOfFovCount++;
     }
 
-    if (i >= metricStride && segId[i] === segId[prevIdx] && !flightCuts?.[i] && !flightCuts?.[prevIdx + 1]) {
+    if (i >= metricStride && segId[i] === segId[prevIdx] && !flightCuts[i] && !flightCuts[prevIdx + 1]) {
       const dyaw = outYaw[i] - outYaw[prevIdx];
       const dpitch = outPitch[i] - outPitch[prevIdx];
       const degPerSec = (Math.hypot(dyaw, dpitch) * RAD2DEG) / dt;
@@ -2029,7 +1925,7 @@ function planFlightTiming(plan: DroneTrackData, rate: number, race?: RacePlan): 
 
 /**
  * Pure-function zero-allocation runtime evaluator for a pre-solved `DroneTrackData`.
- * V1 uses cubic position interpolation. V2 follows the checked polyline and recorded cuts.
+ * Follows the checked polyline, smooth edges, and recorded cuts.
  */
 export function evaluateDroneTrack(
   plan: DroneTrackData,
@@ -2120,15 +2016,11 @@ export function evaluateDroneTrack(
     out.x = flightCoordinate(plan.x, prev, i1, i2, next, blend, left, right);
     out.y = flightCoordinate(plan.y, prev, i1, i2, next, blend, left, right);
     out.z = flightCoordinate(plan.z, prev, i1, i2, next, blend, left, right);
-  } else if (plan.flightCuts) {
+  } else {
     // The worker checks these straight segments, including the space between recorded samples.
     out.x = plan.x[i1] + (plan.x[i2] - plan.x[i1]) * alpha;
     out.y = plan.y[i1] + (plan.y[i2] - plan.y[i1]) * alpha;
     out.z = plan.z[i1] + (plan.z[i2] - plan.z[i1]) * alpha;
-  } else {
-    out.x = catmullRom1D(plan.x[i0], plan.x[i1], plan.x[i2], plan.x[i3], alpha);
-    out.y = catmullRom1D(plan.y[i0], plan.y[i1], plan.y[i2], plan.y[i3], alpha);
-    out.z = catmullRom1D(plan.z[i0], plan.z[i1], plan.z[i2], plan.z[i3], alpha);
   }
   const a = plan.paceSteps ? aimLo : i1, b = a + 1;
   const u = plan.paceSteps ? aimAlpha : alpha;

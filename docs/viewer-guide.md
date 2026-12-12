@@ -1,6 +1,6 @@
 # JumpLab viewer guide
 
-This guide covers the JumpLab v1.2.0 workspace. Some older showcase screenshots in the README use the previous layout.
+This guide covers the JumpLab v1.2.1 workspace.
 
 ## Watch a run
 
@@ -65,7 +65,7 @@ For performance problems, try Balanced and a short 720p VP9 Studio clip at 30 FP
 
 ## Find a setting
 
-![JumpHUD settings docked beside a replay](screenshots/workspace-settings.png)
+![Settings docked beside a replay](screenshots/workspace-settings.png)
 
 Press **/** outside a text field or open **Settings** and use the search box. Try `rocket smoke`, `wall buffer`, `WASD`, `sheen` or `steam`. Choose a result with **↑** and **↓**, then **Enter**, or click it. Search also gives directions to playback tools such as Export and Sync Lab. **Esc** clears the search first. Press it again to close the drawer.
 
@@ -73,7 +73,7 @@ The category list stays in place while you scroll the controls. **Dock left / Do
 
 | Category | Pages and controls |
 | --- | --- |
-| **Camera** | **View** has replay mode, field of view, Dual POV layout, aspect and opponent ghosts. **Drone** has versions 1–4, presets, distance, dynamic FOV, advanced V3 tuning and V4 race tracking. **Rocket POV** enables sync and prespeed shots and selects Original or Wide framing. |
+| **Camera** | **View** has replay mode, field of view, Dual POV layout, aspect and opponent ghosts. **Drone** has **v3 (Director)** and **v4 (Race)**, presets, distance, dynamic FOV, advanced V3 tuning and V4 race tracking. **Rocket POV** enables sync and prespeed shots and selects Original or Wide framing. |
 | **Players** | **Models** has TF2 or silhouette models, visual presets, chams, team skin, opacity, scale, glow, cosmetics and unusuals. **Runners** has nametags, reference rendering and a color swatch and model selector for each runner. **All 100** exposes inactive slots. |
 | **Weapons** | Choose hand position or hide the viewmodel. Turn off detailed TF2 weapons for lightweight models. Toggle skins, choose a finish, and set sheen and weapon unusuals independently. |
 | **Projectiles** | **Models** sets projectile visibility, detail, size and effect presets. **Rockets** sets smoke, color, opacity, size and explosion style, including both classic effects. **Stickies** controls outlines, color, width and X-ray. |

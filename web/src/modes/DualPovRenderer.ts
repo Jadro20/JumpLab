@@ -30,7 +30,6 @@ import {
   SolvedRocketPovCue,
   solveRocketPovCues,
 } from '../engine/DroneCamera';
-import { guardDroneSightline } from '../engine/DroneFlightPath';
 import { DroneSections, DroneV3Overrides } from '../engine/DroneV3';
 import { DEFAULT_DRONE_V4, raceFrameAt, type DroneV4Settings, type RaceEntry } from '../engine/DroneRace';
 import { frameDronePlayer, widenForPartner } from '../engine/DroneFraming';
@@ -256,7 +255,7 @@ export interface ViewerSettings extends WeaponAppearance {
   sharedCameraMode: SharedCameraMode;
   /** Which slot Chase / Drone Cam follows in `shared-world` mode */
   chaseSlot: number;
-  /** Predictive Drone Camera algorithm version (`v1` classic vs `v2` spiral/pull-back + strict wall-caution) */
+  /** Predictive Drone Camera algorithm version (`v3` Director vs `v4` Race) */
   droneVersion: DroneVersion;
   droneV4: DroneV4Settings;
   droneV3Overrides: DroneV3Overrides;
@@ -821,7 +820,7 @@ export class DualPovRenderer {
     if (this.settings.droneVersion === 'v4') return this.previousV4Plan(key);
     // Keep flying the same recording's previous route while the worker applies an edit.
     const prefix = `${this.world?.manifest.mapName}|${this.slots[slotIndex].track?.metadata.runId}|v3|`;
-    if (this.settings.droneVersion === 'v3' && this.displayedV3Key.startsWith(prefix)) {
+    if (this.displayedV3Key.startsWith(prefix)) {
       return this.dronePlans.get(this.displayedV3Key);
     }
   }
@@ -2425,7 +2424,7 @@ export class DualPovRenderer {
           slot.telemetrySample.valid = false;
         }
         if (this.settings.viewMode === 'shared-world' && this.settings.sharedCameraMode === 'drone' &&
-          this.settings.droneVersion !== 'v1' && (i === droneFocus || this.leaderMode)) {
+          (i === droneFocus || this.leaderMode)) {
           slot.track.stabilizeDroneOrigin(demoTick, slot.sample);
         }
         slot.ghost.update(slot.sample, this.elapsedSeconds, tickRate);
@@ -2865,20 +2864,12 @@ export class DualPovRenderer {
             roll *= 0.3;
           }
 
-          // Use the pre-cleared V2 flight directly. A changing sightline between samples,
-          // manual orbit, or an overlay still needs a live collision check.
-          const checkedFlight = plan?.flightCuts && !hasLiveNudge && !inRocketPov;
-          if (this.mainCollider && checkedFlight) {
-            if (this.settings.droneVersion !== 'v3' && this.settings.droneVersion !== 'v4') {
-              guardDroneSightline(this.mainCollider, _dronePose, _chaseTarget.x, _chaseTarget.y, _chaseTarget.z);
-            }
-            camX = _dronePose.x;
-            camY = _dronePose.y;
-            camZ = _dronePose.z;
-          } else if (this.mainCollider?.nodeCount) {
-            const isV2 = this.settings.droneVersion !== 'v1';
-            const livePushRad = isV2 ? 26 : 22;
-            const liveBoomMargin = isV2 ? 28 : 20;
+          // Use the pre-cleared flight directly. Manual orbit, Rocket POV, or live fallback
+          // still needs a live collision check.
+          const checkedFlight = Boolean(plan?.flightCuts && !hasLiveNudge && !inRocketPov);
+          if (!checkedFlight && this.mainCollider?.nodeCount) {
+            const livePushRad = 26;
+            const liveBoomMargin = 28;
             if (!inRocketPov && (hasLiveNudge || !plan)) {
               const dx = camX - _chaseTarget.x;
               const dy = camY - _chaseTarget.y;
@@ -2911,7 +2902,7 @@ export class DualPovRenderer {
             _dronePushBuf[0] = camX;
             _dronePushBuf[1] = camY;
             _dronePushBuf[2] = camZ;
-            this.mainCollider.spherePushOut(_dronePushBuf, livePushRad, isV2 ? 5 : 4);
+            this.mainCollider.spherePushOut(_dronePushBuf, livePushRad, 5);
             camX = _dronePushBuf[0];
             camY = _dronePushBuf[1];
             camZ = _dronePushBuf[2];
@@ -2959,7 +2950,7 @@ export class DualPovRenderer {
             pitch = Math.max(-1.26, Math.min(1.26, pitch - this.droneNudgePitch));
           }
 
-          if (this.settings.droneVersion !== 'v1' && !inRocketPov && !hasLiveNudge) {
+          if (!inRocketPov && !hasLiveNudge) {
             _dronePose.x = camX;
             _dronePose.y = camY;
             _dronePose.z = camZ;
@@ -3213,7 +3204,7 @@ export class DualPovRenderer {
   private updateDronePathPreview(): void {
     let plan: DroneTrackData | undefined;
     if ((this.settings.showDroneV3Path || this.settings.sharedCameraMode === 'drone') &&
-      (this.settings.droneVersion === 'v3' || this.settings.droneVersion === 'v4') && this.settings.viewMode === 'shared-world') {
+      this.settings.viewMode === 'shared-world') {
       plan = this.getDisplayedDronePlan(this.getEffectiveDroneSlot());
     }
     this.world?.setOpenDoors(plan?.openDoors);
