@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { FileUp, Globe, History, Loader2, Map as MapIcon, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { FileUp, Globe, History, Link2, Loader2, Map as MapIcon, X } from 'lucide-react';
 import { MAX_RUN_SLOTS } from '../engine/MasterClock';
 import { RunMetadata } from '../engine/RunTrack';
 import {
@@ -10,6 +10,7 @@ import {
   sliceLocalDemo,
   uploadLocalBspFile,
 } from './api';
+import { filterRuns } from './RunLibrary';
 import { formatRunTime } from './JumpHud';
 import {
   ApplyRosterResult,
@@ -18,10 +19,13 @@ import {
   TempusBrowser,
 } from './TempusBrowser';
 
-type LoaderTab = 'browser' | 'direct' | 'cached';
+export type LoaderTab = 'browser' | 'direct' | 'local' | 'cached';
 
 interface RunLoaderModalProps {
   open: boolean;
+  initialTab?: LoaderTab;
+  droppedDemo?: File;
+  initialSearch?: string;
   onClose: () => void;
   currentMapName?: string | null;
   loadedMetas: (RunMetadata | null)[];
@@ -36,6 +40,9 @@ interface RunLoaderModalProps {
 
 export const RunLoaderModal: React.FC<RunLoaderModalProps> = ({
   open,
+  initialTab,
+  droppedDemo,
+  initialSearch,
   onClose,
   currentMapName,
   loadedMetas,
@@ -48,10 +55,15 @@ export const RunLoaderModal: React.FC<RunLoaderModalProps> = ({
   busyMessage,
 }) => {
   const [tab, setTab] = useState<LoaderTab>('browser');
+  const [query, setQuery] = useState('');
+  const inspectedDrop = useRef<File | undefined>(undefined);
+  const inspectionId = useRef(0);
   const [inputA, setInputA] = useState('');
   const [inputB, setInputB] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [cachedRuns, setCachedRuns] = useState<RunMetadata[]>([]);
+  const [cacheIssue, setCacheIssue] = useState('');
+  const matches = useMemo(() => filterRuns(cachedRuns, query), [cachedRuns, query]);
 
   // Local .dem inspection workflow
   const [localSlot, setLocalSlot] = useState<'A' | 'B' | 'next'>('A');
@@ -63,9 +75,31 @@ export const RunLoaderModal: React.FC<RunLoaderModalProps> = ({
 
   useEffect(() => {
     if (open) {
-      listCachedRuns().then(setCachedRuns).catch(() => {});
+      let current = true;
+      if (initialTab) setTab(initialTab);
+      setQuery(initialSearch ?? '');
+      setError(null);
+      setCacheIssue('');
+      listCachedRuns().then(runs => { if (current) setCachedRuns(runs); })
+        .catch(() => { if (current) setCacheIssue('Could not load cached runs. Reopen Load Runs to try again.'); });
+      return () => { current = false; };
     }
-  }, [open]);
+    inspectedDrop.current = undefined;
+  }, [open, initialTab, initialSearch]);
+
+  useEffect(() => {
+    if (!open || !droppedDemo || droppedDemo === inspectedDrop.current) return;
+    inspectedDrop.current = droppedDemo;
+    setTab('local');
+    void handleDemSelect(droppedDemo);
+  }, [open, droppedDemo]);
+
+  useEffect(() => {
+    if (!open) return;
+    const dismiss = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', dismiss);
+    return () => document.removeEventListener('keydown', dismiss);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -100,18 +134,21 @@ export const RunLoaderModal: React.FC<RunLoaderModalProps> = ({
   };
 
   const handleDemSelect = async (file: File) => {
+    const request = ++inspectionId.current;
     setError(null);
+    setInspected(null);
     setLocalBusy(`Inspecting ${file.name}...`);
     try {
       const res = await inspectLocalDemoFile(file);
+      if (request !== inspectionId.current) return;
       setInspected(res);
       setSelectedEntityId(res.inspection.players[0]?.entityId);
       setLocalStartTick('0');
       setLocalEndTick(String(res.inspection.totalTicks));
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (request === inspectionId.current) setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLocalBusy(null);
+      if (request === inspectionId.current) setLocalBusy(null);
     }
   };
 
@@ -155,20 +192,22 @@ export const RunLoaderModal: React.FC<RunLoaderModalProps> = ({
   const isBusy = Boolean(busyMessage || localBusy);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950 shadow-2xl">
+    <div role="dialog" aria-label="Load runs" aria-modal="true" className="run-loader fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+      <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950 shadow-2xl">
         {/* Header + Tabs */}
         <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-3">
           <div className="flex items-center gap-2">
             {(
               [
                 ['browser', Globe, 'Tempus Browser'],
-                ['direct', FileUp, 'Record IDs & Local Files'],
+                ['direct', Link2, 'Record IDs'],
+                ['local', FileUp, 'Local files'],
                 ['cached', History, `Cached (${cachedRuns.length})`],
               ] as [LoaderTab, React.FC<{ className?: string }>, string][]
             ).map(([key, Icon, label]) => (
               <button
                 key={key}
+                aria-pressed={tab === key}
                 type="button"
                 onClick={() => {
                   setTab(key);
@@ -189,6 +228,7 @@ export const RunLoaderModal: React.FC<RunLoaderModalProps> = ({
           <button
             type="button"
             onClick={onClose}
+            aria-label="Close run loader"
             className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
           >
             <X className="h-4 w-4" />
@@ -276,8 +316,12 @@ export const RunLoaderModal: React.FC<RunLoaderModalProps> = ({
                 </div>
               </form>
 
-              {/* Local .dem / .bsp files */}
-              <div className="space-y-3 border-t border-zinc-800 pt-4">
+            </div>
+          )}
+
+          {tab === 'local' && (
+            <div>
+              <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
                     Local Files (.dem / .bsp)
@@ -312,6 +356,7 @@ export const RunLoaderModal: React.FC<RunLoaderModalProps> = ({
                     <span className="text-[11px] text-zinc-500">POV or SourceTV demo</span>
                     <input
                       type="file"
+                      disabled={isBusy}
                       accept=".dem"
                       className="hidden"
                       onChange={(e) => {
@@ -329,6 +374,7 @@ export const RunLoaderModal: React.FC<RunLoaderModalProps> = ({
                     <span className="text-[11px] text-zinc-500">Auto-decompresses .bz2 + compiles</span>
                     <input
                       type="file"
+                      disabled={isBusy}
                       accept=".bsp,.bz2"
                       className="hidden"
                       onChange={(e) => {
@@ -355,6 +401,7 @@ export const RunLoaderModal: React.FC<RunLoaderModalProps> = ({
                       <div>
                         <label className="mb-1 block text-[11px] text-zinc-400">Player</label>
                         <select
+                          aria-label="Demo player"
                           value={selectedEntityId ?? ''}
                           onChange={(e) => setSelectedEntityId(Number(e.target.value))}
                           className="w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100"
@@ -370,6 +417,7 @@ export const RunLoaderModal: React.FC<RunLoaderModalProps> = ({
                         <label className="mb-1 block text-[11px] text-zinc-400">Start Tick</label>
                         <input
                           type="number"
+                          aria-label="Start tick"
                           value={localStartTick}
                           onChange={(e) => setLocalStartTick(e.target.value)}
                           className="w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100"
@@ -379,6 +427,7 @@ export const RunLoaderModal: React.FC<RunLoaderModalProps> = ({
                         <label className="mb-1 block text-[11px] text-zinc-400">End Tick</label>
                         <input
                           type="number"
+                          aria-label="End tick"
                           value={localEndTick}
                           onChange={(e) => setLocalEndTick(e.target.value)}
                           className="w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100"
@@ -404,16 +453,19 @@ export const RunLoaderModal: React.FC<RunLoaderModalProps> = ({
 
           {tab === 'cached' && (
             <div className="space-y-2">
-              {cachedRuns.length === 0 ? (
+              <input type="search" className="cache-search" value={query} onChange={event => setQuery(event.target.value)}
+                aria-label="Filter cached runs" placeholder="Find a player, map, class or record ID"/>
+              {cacheIssue ? <p role="alert" className="p-3 text-xs text-rose-300">{cacheIssue}</p> : cachedRuns.length === 0 ? (
                 <div className="py-10 text-center text-xs text-zinc-500">
                   No cached runs yet. Runs loaded from Tempus or local .dem files appear here for instant reload.
                 </div>
               ) : (
                 <div className="max-h-96 space-y-1.5 overflow-y-auto pr-1">
-                  {cachedRuns.map((run) => (
+                  {!matches.length && <p className="p-4 text-center text-xs text-zinc-400">No matching runs</p>}
+                  {matches.map((run) => (
                     <div
                       key={run.runId}
-                      className="flex items-center justify-between rounded-md border border-zinc-800/80 bg-zinc-900/50 px-3 py-2 text-xs"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-zinc-800/80 bg-zinc-900/50 px-3 py-2 text-xs"
                     >
                       <div className="min-w-0">
                         <div className="truncate font-medium text-zinc-100">

@@ -306,6 +306,12 @@ export class ProjectileRenderer {
     this.syncVisibilityFlags();
   }
 
+  prepareModels(projectiles: readonly { kind: number }[]): void {
+    if (projectiles.some(p => p.kind === PROJ_KIND_ROCKET)) this.ensureRocketModelLoaded();
+    if (projectiles.some(p => p.kind === PROJ_KIND_STICKY)) this.ensureStickyModelLoaded();
+    if (projectiles.some(p => p.kind === PROJ_KIND_PIPE)) this.ensurePipeModelLoaded();
+  }
+
   private ensureRocketModelLoaded(): void {
     if (!this.fxConfig.useTf2Models || this.rocketTf2Requested || this.disposed) return;
     this.rocketTf2Requested = true;

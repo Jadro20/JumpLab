@@ -1,13 +1,15 @@
 {
   "name": "jumplab-web",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
+    "check:release": "node scripts/check-release.mjs",
+    "check:ui": "node scripts/check-ui.mjs",
     "check:drone": "node scripts/check-drone.mjs",
     "check:audio": "node scripts/check-audio.mjs"
   },

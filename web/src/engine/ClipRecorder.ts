@@ -7,6 +7,7 @@ export interface LiveRecordOptions {
   bitrateMbps: number;
   codec: LiveRecordCodec;
   includeWatermark?: boolean;
+  onFailure?: () => void;
 }
 
 export interface LiveCodecAvailability {
@@ -116,6 +117,7 @@ export class ClipRecorder {
       tracks.push(audioTrack);
     }
     const combined = new MediaStream(tracks);
+    this.stream = combined;
 
     const mimeCandidates: string[] =
       options.codec === 'auto'
@@ -145,7 +147,6 @@ export class ClipRecorder {
     });
 
     this.chunks = [];
-    this.stream = combined;
     this.filenameBase = filenameBase.replace(/[^a-zA-Z0-9_-]+/g, '-');
     this.startedAt = performance.now();
 
@@ -156,6 +157,9 @@ export class ClipRecorder {
     };
 
     this.recorder = recorder;
+    recorder.onerror = () => {
+      if (this.recorder === recorder) options.onFailure?.();
+    };
     recorder.start(250);
   }
 
@@ -172,13 +176,14 @@ export class ClipRecorder {
       rec.onstop = () => {
         const defaultMime = this.fileExtension === 'mp4' ? 'video/mp4' : 'video/webm';
         const blob = new Blob(this.chunks, {
-          type: rec.mimeType || defaultMime,
+          type: defaultMime,
         });
         this.chunks = [];
         this.cleanupStream();
         this.recorder = null;
 
-        if (blob.size === 0) {
+        // Chrome may deliver only an initial one-byte chunk on a very short capture.
+        if (blob.size <= 1) {
           resolve(null);
           return;
         }

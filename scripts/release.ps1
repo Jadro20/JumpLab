@@ -19,34 +19,46 @@ try {
         }
     }
 
-    $version = "1.1.0"
-    $cargoTomlPath = Join-Path $repoRoot "Cargo.toml"
-    if (Test-Path $cargoTomlPath) {
-        $cargoToml = Get-Content -Path $cargoTomlPath -Raw
-        if ($cargoToml -match '(?ms)\[workspace\.package\].*?^version\s*=\s*"([^"]+)"') {
-            $version = $Matches[1]
+    $cargoToml = Get-Content -LiteralPath 'Cargo.toml' -Raw
+    if ($cargoToml -notmatch '(?ms)\[workspace\.package\].*?^version\s*=\s*"(\d+\.\d+\.\d+)"') {
+        throw 'Missing workspace release version'
+    }
+    $version = $Matches[1]
+    foreach ($manifest in @('web/package.json', 'web/package-lock.json')) {
+        $package = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json -AsHashtable
+        if ($package.version -ne $version -or ($package.packages -and $package.packages[''].version -ne $version)) {
+            throw "$manifest must match Cargo.toml version $version"
         }
+    }
+    $distDir = Join-Path $repoRoot "dist"
+    $zipName = "jumplab-v$version-win64.zip"
+    $zipPath = Join-Path $distDir $zipName
+    if ((Test-Path -LiteralPath $zipPath) -or (Test-Path -LiteralPath "$zipPath.sha256")) {
+        throw "Release $version already exists. Move the previous artifacts before repackaging."
     }
 
     Write-Host "Packaging JumpLab v$version (win64)..." -ForegroundColor Yellow
 
-    Invoke-CheckedStep "1/6 Building web frontend" {
-        npm --prefix web run build
+    Invoke-CheckedStep "1/8 Building web frontend" {
+        npm.cmd --prefix web run build
+    }
+    Invoke-CheckedStep "2/8 Checking settings and run library" {
+        npm.cmd --prefix web run check:ui
+    }
+    Invoke-CheckedStep "3/8 Checking capture readiness, highlights and performance presets" {
+        npm.cmd --prefix web run check:release
+    }
+    Invoke-CheckedStep "4/8 Running drone regression checks" {
+        npm.cmd --prefix web run check:drone
+    }
+    Invoke-CheckedStep "5/8 Running audio regression checks" {
+        npm.cmd --prefix web run check:audio
+    }
+    Invoke-CheckedStep "6/8 Running Rust workspace tests" {
+        cargo test --workspace --locked
     }
 
-    Invoke-CheckedStep "2/6 Running drone regression checks" {
-        npm --prefix web run check:drone
-    }
-
-    Invoke-CheckedStep "3/6 Running audio regression checks" {
-        npm --prefix web run check:audio
-    }
-
-    Invoke-CheckedStep "4/6 Running Rust workspace tests" {
-        cargo test --workspace
-    }
-
-    Invoke-CheckedStep "5/6 Building release binary (jumplab)" {
+    Invoke-CheckedStep "7/8 Building release binary (jumplab)" {
         $prevEncoded = $env:CARGO_ENCODED_RUSTFLAGS
         try {
             $remapFlags = @()
@@ -56,7 +68,7 @@ try {
             }
             $remapFlags += "--remap-path-prefix=$repoRoot=/src"
             $env:CARGO_ENCODED_RUSTFLAGS = ($remapFlags -join [char]0x1f)
-            cargo build --release -p syncview-server
+            cargo build --locked --release -p syncview-server --target-dir target/win64-package
         }
         finally {
             $env:CARGO_ENCODED_RUSTFLAGS = $prevEncoded
@@ -64,40 +76,23 @@ try {
     }
 
     Write-Host ""
-    Write-Host "==> 6/6 Packaging release archive" -ForegroundColor Cyan
-
-    $exePath = Join-Path $repoRoot "target\release\jumplab.exe"
-    $readmePath = Join-Path $repoRoot "README.md"
-    $licensePath = Join-Path $repoRoot "LICENSE"
-    $changelogPath = Join-Path $repoRoot "CHANGELOG.md"
-    $howToRunPath = Join-Path $repoRoot "HOW TO RUN.txt"
-
-    foreach ($required in @($exePath, $readmePath, $licensePath)) {
-        if (-not (Test-Path $required)) {
+    Write-Host "==> 8/8 Packaging release archive" -ForegroundColor Cyan
+    $archiveFiles = @(
+        'target/win64-package/release/jumplab.exe', 'README.md', 'LICENSE',
+        'HOW TO RUN.txt', 'CHANGELOG.md', 'docs'
+    )
+    foreach ($required in $archiveFiles + @('docs/viewer-guide.md', 'docs/drone-v4.md')) {
+        if (-not (Test-Path -LiteralPath $required)) {
             throw "Required release artifact missing: $required"
         }
     }
-
-    $distDir = Join-Path $repoRoot "dist"
-    if (-not (Test-Path $distDir)) {
+    if (-not (Test-Path -LiteralPath $distDir)) {
         New-Item -ItemType Directory -Path $distDir | Out-Null
     }
-
-    $zipName = "jumplab-v$version-win64.zip"
-    $zipPath = Join-Path $distDir $zipName
-    if (Test-Path $zipPath) {
-        Remove-Item -Path $zipPath -Force
-    }
-
-    $archiveFiles = @($exePath, $readmePath, $licensePath)
-    if (Test-Path $howToRunPath) {
-        $archiveFiles += $howToRunPath
-    }
-    if (Test-Path $changelogPath) {
-        $archiveFiles += $changelogPath
-    }
-    Compress-Archive -Path $archiveFiles -DestinationPath $zipPath -Force
-
+    Compress-Archive -LiteralPath $archiveFiles -DestinationPath $zipPath
+    $hash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$hash  $zipName" | Set-Content -LiteralPath "$zipPath.sha256" -Encoding ascii
+    Write-Host "SHA256 $hash"
     $zipInfo = Get-Item $zipPath
     $sizeMb = [Math]::Round($zipInfo.Length / 1MB, 2)
     Write-Host ""

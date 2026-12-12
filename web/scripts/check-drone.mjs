@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { PerspectiveCamera, Vector3 } from 'three';
 import { createServer } from 'vite';
+import { raceChecks } from './check-race.mjs';
 
 // Load the same TS modules as the worker without starting a web or HMR listener.
 const vite = await createServer({
@@ -211,7 +212,11 @@ try {
 
   // Optional read-only audit of local .syncrun files and their compiled BSP meshes.
   const cache = process.env.SYNCVIEW_CACHE || join(homedir(), '.tf2-syncview', 'cache');
-  for (const id of process.argv.slice(2).filter(arg => arg !== '--v3')) {
+  await raceChecks(vite, inFrame);
+  const race = process.argv.includes('--race');
+  const ids = process.argv.slice(2).filter(arg => !arg.startsWith('--'));
+  if (race) assert.ok(ids.length > 1, 'provide two or more cached runs from one course');
+  for (const id of race ? ids.slice(0, 1) : ids) {
     const bytes = await readFile(join(cache, 'runs', id + '.syncrun'));
     const track = RunTrack.decode(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length));
     const dir = join(cache, 'maps', track.metadata.mapName);
@@ -231,16 +236,27 @@ try {
       ...manifest, positions, indices: new Uint32Array(buffer, 16 + 40 * vertices, geometry.readUInt32LE(12)),
       boundsMinThree: [min[0], min[2], -max[1]], boundsMaxThree: [max[0], max[2], -min[1]],
     };
-    const v3 = process.argv.includes('--v3');
+    const tracks = [track];
+    if (race) for (const other of ids.slice(1)) {
+      const b = await readFile(join(cache, 'runs', other + '.syncrun'));
+      const runner = RunTrack.decode(b.buffer.slice(b.byteOffset, b.byteOffset + b.length));
+      assert.equal(runner.metadata.mapName, track.metadata.mapName);
+      tracks.push(runner);
+    }
+    const v3 = process.argv.includes('--v3') || race;
     if (v3 && process.env.SYNCVIEW_SERVER) {
       const res = await fetch(process.env.SYNCVIEW_SERVER+'/api/maps/'+track.metadata.mapName+'/drone-brushes');
       assert.ok(res.ok, 'read BSP brush identities from the local viewer');
       const groups = identifyDroneBrushGroups(source,await res.json());
-      const open = crossedDoors({...source,meshGroups:groups},extractDroneTrackInput(track));
+      const open = tracks.flatMap(t => crossedDoors({...source,meshGroups:groups},extractDroneTrackInput(t)));
       source.meshGroups = groups.filter(g=>!open.includes(g.door));
       console.log(track.metadata.mapName,'crossed door models',open);
     }
     const collider = BspCollider.build(source);
+    if (race) {
+      await raceChecks(vite, inFrame, { tracks, collider });
+      continue;
+    }
     const flight = solveDroneTrack(extractDroneTrackInput(track), collider, v3 ? v3Config : config);
     const player = createEmptySample();
     function briefSlowdowns(candidate) {

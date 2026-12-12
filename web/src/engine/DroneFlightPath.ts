@@ -1,6 +1,7 @@
 import { BspCollider, createClosestPointHit, createRayHit, TRI_BLOCK_LOS, TRI_COLLIDE } from './BspCollider';
 import type { DronePose } from './DroneCamera';
 import type { DroneRouteGuide } from './DroneRouteGuide';
+import { crowdClearance, type RaceFrame } from './DroneRace';
 import { planContinuousFlight } from './ContinuousDroneFlight';
 import { DroneV3Tuning, V3_PLAYER_CLEARANCE } from './DroneV3';
 
@@ -65,7 +66,7 @@ export function guardDroneSightline(collider: BspCollider, pose: DronePose, x: n
 export function repairDroneFlight(
   collider: BspCollider, start: number, x: Float32Array, y: Float32Array, z: Float32Array,
   tx: Float32Array, ty: Float32Array, tz: Float32Array, time: Float32Array, cuts: Uint8Array,
-  smoothEdges?: Uint8Array, v3?: DroneV3Tuning, guide?: DroneRouteGuide,
+  smoothEdges?: Uint8Array, v3?: DroneV3Tuning, guide?: DroneRouteGuide, v4 = false, race?: RaceFrame[],
 ): void {
   const n = x.length;
   const hit = createClosestPointHit();
@@ -78,16 +79,17 @@ export function repairDroneFlight(
   };
   function canFly(i: number, a: Point, b: Point, extra = 0): boolean {
     const g = start + i;
+    if (race && crowdClearance(race[g], a, b) < 96 + extra) return false;
     const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
     if (v3) {
       // Closest approach of two moving centers over the entire sample interval.
       const ax = a[0] - tx[g - 1], ay = a[1] - ty[g - 1], az = a[2] - tz[g - 1];
       const vx = dx - (tx[g] - tx[g - 1]), vy = dy - (ty[g] - ty[g - 1]), vz = dz - (tz[g] - tz[g - 1]);
       const t = Math.max(0, Math.min(1, -(ax * vx + ay * vy + az * vz) / (vx * vx + vy * vy + vz * vz || 1)));
-      if (Math.hypot(ax + t * vx, ay + t * vy, az + t * vz) < V3_PLAYER_CLEARANCE + extra) return false;
+      if (Math.hypot(ax + t * vx, ay + t * vy, az + t * vz) < (v4 ? 96 : V3_PLAYER_CLEARANCE) + extra) return false;
     }
     const length = Math.hypot(dx, dy, dz);
-    const steps = Math.max(1, Math.ceil(length / 24));
+    const steps = Math.max(1, Math.ceil(length / (v4 ? 10 : 24)));
     const halfStep = length / (2 * steps);
     // A midpoint sphere with this larger radius encloses its entire cylindrical slice.
     const radius = (v3 ? CLEARANCE + halfStep : Math.hypot(CLEARANCE, halfStep)) + extra;
@@ -102,7 +104,7 @@ export function repairDroneFlight(
   }
 
   if (v3) {
-    planContinuousFlight(collider, start, x, y, z, tx, ty, tz, time, v3, guide);
+    planContinuousFlight(collider, start, x, y, z, tx, ty, tz, time, v3, guide, race, v4);
   } else {
     repairWindows();
   }
@@ -232,13 +234,16 @@ export function repairDroneFlight(
   // A collision projection can arrest the boom for one snapshot and release it
   // on the next. Redistribute that movement across replay time before interpolation.
   const originalX = x.slice(), originalY = y.slice(), originalZ = z.slice();
-  for (let pass = 0; pass < 6; pass++) {
-    for (let i = 1; i < n - 1; i++) {
+  const anchor = v4 ? 0.08 : 0.15;
+  for (let pass = 0; pass < (v4 ? 12 : 6); pass++) {
+    for (let j = 1; j < n - 1; j++) {
+      // Alternate directions to avoid biasing a long series of bends towards the entry.
+      const i = v4 && pass % 2 ? n - 1 - j : j;
       const g = start + i;
       if (cuts[g] || cuts[g + 1]) continue;
       const t = (time[g] - time[g - 1]) / (time[g + 1] - time[g - 1]);
       const relaxed = (v: Float32Array, original: Float32Array) =>
-        0.85 * ((1 - t) * v[i - 1] + t * v[i + 1]) + 0.15 * original[i];
+        (1 - anchor) * ((1 - t) * v[i - 1] + t * v[i + 1]) + anchor * original[i];
       const p: Point = [relaxed(x, originalX), relaxed(y, originalY), relaxed(z, originalZ)];
       if (Math.hypot(p[0] - tx[g], p[1] - ty[g], p[2] - tz[g]) < MIN_FLIGHT_DIST) continue;
       if (clear(p, CLEARANCE) && visible(i, p) && canFly(i, point(i - 1), p) && canFly(i + 1, p, point(i + 1))) {

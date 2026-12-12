@@ -26,6 +26,9 @@ import { StratSplitEntry } from '../modes/DualPovRenderer';
 import { SLOT_CSS_HEX } from '../render/GhostPlayer';
 import { formatRunTime } from './JumpHud';
 import { SyncLabDrawer } from './SyncLabDrawer';
+import { HighlightPicker } from './HighlightPicker';
+import { collectHighlights } from '../engine/RaceHighlights';
+import type { DualPovRenderer, HudFrameSnapshot } from '../modes/DualPovRenderer';
 
 const SPEED_PRESETS = [0.05, 0.1, 0.25, 0.5, 1, 1.5, 2, 4];
 
@@ -40,6 +43,10 @@ interface TransportDeckProps {
   cameraKeyframes: CameraKeyframe[];
   stats: (RunSummaryStats | null)[];
   primaryComparison: RunComparisonAnalysis | null;
+  comparisons: (RunComparisonAnalysis | null)[];
+  raceTimeline: HudFrameSnapshot['raceTimeline'];
+  renderer: DualPovRenderer;
+  showHighlights: boolean;
   checkpointSplits: CheckpointSplitRow[];
   showHeatmap: boolean;
   onSyncHere: () => void;
@@ -83,6 +90,10 @@ export const TransportDeck: React.FC<TransportDeckProps> = ({
   cameraKeyframes,
   stats,
   primaryComparison,
+  comparisons,
+  raceTimeline,
+  renderer,
+  showHighlights,
   checkpointSplits,
   showHeatmap,
   onSyncHere,
@@ -114,6 +125,12 @@ export const TransportDeck: React.FC<TransportDeckProps> = ({
   onClearStratSplits,
 }) => {
   const [jumpInput, setJumpInput] = useState('');
+  const offsetKey = snap.offsets.join(',');
+  const highlights = React.useMemo(() => collectHighlights(stats.flatMap((st, slot) => {
+    const track = renderer.getRunTrackAt(slot);
+    return st && track ? [{ track, slot, stats: st, comparison: comparisons[slot], offset: snap.offsets[slot] || 0 }] : [];
+  }), refSlot, snap, raceTimeline), [renderer, stats, comparisons, refSlot, raceTimeline, offsetKey,
+    snap.tickRate, snap.minRelativeTick, snap.maxRelativeTick]);
 
   const nonZeroOffsetCount = snap.offsets.filter((o) => o !== 0).length;
   const hasNonZeroOffset = nonZeroOffsetCount > 0;
@@ -198,7 +215,7 @@ export const TransportDeck: React.FC<TransportDeckProps> = ({
       )}
 
       {/* Timeline Scrubber */}
-      <div className="relative mb-1.5 flex items-center gap-2.5">
+      <div className="timeline-row relative mb-1.5 flex items-center gap-2.5" data-markers={showHighlights && highlights.length > 0}>
         <span className="w-16 text-right font-mono text-[11px] text-amber-400 tabular-nums">
           {formatRunTime(snap.relativeTick / snap.tickRate)}
         </span>
@@ -285,7 +302,7 @@ export const TransportDeck: React.FC<TransportDeckProps> = ({
             {/* Per-player colored Finish Tick markers */}
             {stats.map((st, idx) => {
               if (!st) return null;
-              const pct = ((st.finishRelTick - snap.minRelativeTick) / span) * 100;
+              const pct = ((st.finishRelTick - (snap.offsets[idx] || 0) - snap.minRelativeTick) / span) * 100;
               if (pct <= 0 || pct >= 100) return null;
               return (
                 <div
@@ -317,6 +334,7 @@ export const TransportDeck: React.FC<TransportDeckProps> = ({
 
           <input
             type="range"
+            aria-label="Replay timeline"
             min={snap.minRelativeTick}
             max={snap.maxRelativeTick}
             step={0.25}
@@ -333,10 +351,11 @@ export const TransportDeck: React.FC<TransportDeckProps> = ({
         <span className="w-16 font-mono text-[11px] text-zinc-400 tabular-nums">
           {formatRunTime(snap.runDurationTicks / snap.tickRate)}
         </span>
+        <HighlightPicker events={highlights} clock={clock} onSeek={onClockMutated} markers={showHighlights}/>
       </div>
 
       {/* Controls Row */}
-      <div className="flex flex-wrap items-center justify-between gap-1.5">
+      <div className="playback-controls flex flex-wrap items-center justify-between gap-1.5">
         {/* Left: Playback + Stepping */}
         <div className="flex shrink-0 items-center gap-0.5">
           <button
@@ -438,9 +457,11 @@ export const TransportDeck: React.FC<TransportDeckProps> = ({
           </button>
 
           {/* Jump to exact time */}
-          <form onSubmit={handleJumpSubmit} className="ml-1.5 hidden sm:flex items-center">
+          <form onSubmit={handleJumpSubmit} className="ml-1.5 flex items-center">
             <input
               type="text"
+              aria-label="Jump to time"
+              title="Enter minutes:seconds or seconds and press Enter"
               value={jumpInput}
               onChange={(e) => setJumpInput(e.target.value)}
               placeholder="Jump 1:12.5"
@@ -450,11 +471,19 @@ export const TransportDeck: React.FC<TransportDeckProps> = ({
         </div>
 
         {/* Center: Speed Presets */}
-        <div className="flex shrink-0 items-center gap-0.5">
+        <select className="speed-select" aria-label="Playback speed" value={snap.speed}
+          onChange={event => {
+            clock.speed = Number(event.target.value);
+            onClockMutated();
+          }}>
+          {SPEED_PRESETS.map(speed => <option key={speed} value={speed}>{speed}×</option>)}
+        </select>
+        <div className="speed-presets flex shrink-0 items-center gap-0.5" role="group" aria-label="Playback speed">
           {SPEED_PRESETS.map((spd) => (
             <button
               key={spd}
               type="button"
+              aria-pressed={Math.abs(snap.speed - spd) < 0.001}
               onClick={() => {
                 clock.speed = spd;
                 onClockMutated();
@@ -478,6 +507,7 @@ export const TransportDeck: React.FC<TransportDeckProps> = ({
               <Flag className="h-3 w-3 text-yellow-400 shrink-0" />
               <select
                 value=""
+                aria-label="Jump to checkpoint"
                 title="Jump to checkpoint & auto-align all runners to that jump"
                 onChange={(e) => {
                   const idx = Number(e.target.value);
@@ -566,7 +596,7 @@ export const TransportDeck: React.FC<TransportDeckProps> = ({
                 snap.loopA !== null ? 'bg-emerald-500/30 text-emerald-300' : 'text-zinc-400 hover:bg-zinc-800'
               }`}
             >
-              I
+              In
             </button>
             <button
               type="button"
@@ -580,7 +610,7 @@ export const TransportDeck: React.FC<TransportDeckProps> = ({
                 snap.loopB !== null ? 'bg-emerald-500/30 text-emerald-300' : 'text-zinc-400 hover:bg-zinc-800'
               }`}
             >
-              O
+              Out
             </button>
             <button
               type="button"

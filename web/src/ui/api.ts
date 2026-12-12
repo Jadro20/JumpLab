@@ -166,7 +166,7 @@ export async function fetchRunTrack(runId: string): Promise<RunTrack> {
 
 export async function listCachedRuns(): Promise<RunMetadata[]> {
   const resp = await fetch('/api/runs');
-  if (!resp.ok) return [];
+  if (!resp.ok) throw new Error('Could not read the local library.');
   return (await resp.json()) as RunMetadata[];
 }
 
@@ -257,6 +257,8 @@ export interface TempusDemoRef {
 export interface TempusLeaderboardRecord {
   id: number;
   duration: number;
+  /** Run timestamp in Unix seconds, including the fractional part. */
+  date?: number | null;
   class: number;
   rank?: number;
   user_id?: number;

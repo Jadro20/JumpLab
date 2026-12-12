@@ -1,8 +1,10 @@
-import { readAudioMix } from './ReplayAudio';
+import { DEFAULT_MASTER_VOLUME, readAudioMix } from './ReplayAudio';
 import { sanitizeJumpHudConfig } from './JumpHudConfig';
 import { finishes, sheens, weaponEffects } from '../render/WeaponSurface';
 import { MAX_RUN_SLOTS } from './MasterClock';
 import { readDroneSections, resolveV3Tuning } from './DroneV3';
+import { readDroneV4 } from './DroneRace';
+import { readGraphics } from './Performance';
 import { SLOT_CSS_HEX } from '../render/GhostPlayer';
 import type {
   SharedCameraMode,
@@ -49,9 +51,14 @@ export function loadSavedViewerSettings(): Partial<ViewerSettings> {
   try {
     const raw = window.localStorage.getItem(SETTINGS_KEY);
     if (!raw) return {};
-    const parsed = JSON.parse(raw) as Partial<ViewerSettings>;
+    const parsed = JSON.parse(raw) as Partial<ViewerSettings> & { masterVolumeVersion?: number };
     if (!parsed || typeof parsed !== 'object') return {};
     const out: Partial<ViewerSettings> = {};
+    if (typeof parsed.showHighlights === 'boolean') out.showHighlights = parsed.showHighlights;
+    if (typeof parsed.previewScale === 'number' && Number.isFinite(parsed.previewScale)) {
+      out.previewScale = Math.min(1.5, Math.max(0.5, parsed.previewScale));
+    }
+    if (parsed.savedGraphics) out.savedGraphics = readGraphics(parsed.savedGraphics);
     if (parsed.viewMode) out.viewMode = parsed.viewMode;
     if (parsed.layout) out.layout = parsed.layout;
     if (parsed.aspect) out.aspect = parsed.aspect;
@@ -82,8 +89,11 @@ export function loadSavedViewerSettings(): Partial<ViewerSettings> {
     }
     if (parsed.audioMix) out.audioMix = readAudioMix(parsed.audioMix);
     if (typeof parsed.soundMuted === 'boolean') out.soundMuted = parsed.soundMuted;
-    if (typeof parsed.soundVolume === 'number') {
-      out.soundVolume = Math.max(0, Math.min(1, parsed.soundVolume));
+    if (typeof parsed.soundVolume === 'number' && Number.isFinite(parsed.soundVolume)) {
+      // Old profiles saved 40% even for unrelated changes. Respect 40% chosen after the update.
+      out.soundVolume = parsed.masterVolumeVersion == null && parsed.soundVolume === 0.4
+        ? DEFAULT_MASTER_VOLUME
+        : Math.max(0, Math.min(1, parsed.soundVolume));
     }
     if (typeof parsed.useTf2Sounds === 'boolean') out.useTf2Sounds = parsed.useTf2Sounds;
     if (parsed.ghostModelStyle) out.ghostModelStyle = parsed.ghostModelStyle;
@@ -269,9 +279,10 @@ export function loadSavedViewerSettings(): Partial<ViewerSettings> {
       out.showTimelineHeatmap = parsed.showTimelineHeatmap;
     }
     if (parsed.sharedCameraMode) out.sharedCameraMode = parsed.sharedCameraMode;
-    if (parsed.droneVersion === 'v1' || parsed.droneVersion === 'v2' || parsed.droneVersion === 'v3') {
+    if (parsed.droneVersion === 'v1' || parsed.droneVersion === 'v2' || parsed.droneVersion === 'v3' || parsed.droneVersion === 'v4') {
       out.droneVersion = parsed.droneVersion;
     }
+    if (parsed.droneV4) out.droneV4 = readDroneV4(parsed.droneV4);
     if (typeof parsed.showDroneV3Path === 'boolean') out.showDroneV3Path = parsed.showDroneV3Path;
     if (parsed.droneSections) out.droneSections = readDroneSections(parsed.droneSections);
     if (parsed.droneV3Overrides && typeof parsed.droneV3Overrides === 'object') {
@@ -315,6 +326,7 @@ export function saveViewerSettings(settings: ViewerSettings): void {
   try {
     const toPersist = {
       ...settings,
+      masterVolumeVersion: 1,
       povSlot: 0,
       chaseSlot: 0,
       refSlot: 0,

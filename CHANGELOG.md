@@ -2,6 +2,32 @@
 
 All notable changes to **JumpLab** will be documented in this file.
 
+## v1.2.0 — 2026-12-12
+
+### Recording and race review
+
+- Studio Render and Quick Live Record now wait for the requested drone plan, pending assets and audio. Preparation shows progress, can be cancelled and times out after 90 seconds.
+- Added a searchable settings entry for timeline markers and a filterable Highlights list with adjustable lead-in and one-click A–B loops. The index includes lead changes, close battles, individual speed peaks, sync jumps and photo finishes.
+- Added Low, Balanced, High and Ultra graphics profiles, preview resolution control and recovery of the last custom mix. Existing choices carry over.
+- Windows packages now include the viewer and V4 guides with screenshots. The release script runs UI and feature checks and writes a SHA-256 checksum beside the ZIP.
+
+### Camera, audio and leaderboards
+
+- Added optional [Auto Drone V4](docs/drone-v4.md) with single-player and first-place modes, two-runner framing, moving runner clearance, Sync Lab offsets, adjustable handoffs and a planned path preview. V3 remains the default.
+- Fixed V4 First place following a falling runner until their reset on jump_apex. The planner checks future samples to confirm the overtake while the runners still share a shot.
+
+- Lowered starting master volume from 40% to 5%. Older profiles saved at 40% adopt the quieter default. Other levels and mute preferences carry over.
+- Added live relative run ages to Tempus leaderboard rows, player lookups and personal bests. Hover over the age to see the exact local date and time.
+
+### Viewer interface
+
+- Added a start screen for Tempus browsing, record IDs, local files and searchable cached runs. Compare filters the second selection by the first run's map.
+- Grouped detailed controls into nine categories and 21 pages. Press **/** to search. **View**, **JumpHUD** and **Mix** give quick access during playback. Existing viewer preferences and presets carry over.
+- Placed each runner's color beside their model override. Added confirmation before resetting all preferences or deleting cache files.
+- Kept the timeline and sync tools together. Small windows have a compact speed selector. The replay and HUD resize together beside docked panels, and Dual POV readouts rearrange in narrow panes.
+- Fixed dropped demos losing their file on the way to player selection. Escape closes Recap and Bookmarks, and dialog input no longer triggers playback shortcuts.
+- Added the [viewer guide](docs/viewer-guide.md) and `npm --prefix web run check:ui` for settings navigation, controls and library filters.
+
 ## [1.1.0] - 2026-12-09
 
 Introduces **Sync Lab** — JumpLab's opt-in multi-runner strat alignment & route speed verifier — along with responsive container-aware viewport resizing and refreshed showcase documentation.

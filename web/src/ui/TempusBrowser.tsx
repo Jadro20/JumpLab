@@ -31,6 +31,7 @@ import {
   TempusPlayerInfo,
 } from './api';
 import { formatRunTime } from './JumpHud';
+import { RunAge } from './RunAge';
 
 export interface RosterSelectionItem {
   id: number;
@@ -116,6 +117,23 @@ export const TempusBrowser: React.FC<TempusBrowserProps> = ({
 
   // Saved user's PB on current map + zone + class
   const [myPb, setMyPb] = useState<TempusLeaderboardRecord | null>(null);
+  const [now, setNow] = useState(Date.now);
+
+  // One clock for the whole board, ticking each second only for fresh runs.
+  useEffect(() => {
+    const newest = records.reduce((latest, r) => Math.max(latest, r.date ?? 0),
+      Math.max(myPb?.date ?? 0, lookupRecord?.date ?? 0));
+    if (!newest) return;
+    let timer: number;
+    function tick() {
+      const current = Date.now();
+      setNow(current);
+      const age = current - newest * 1000;
+      timer = window.setTimeout(tick, age >= -60000 && age < 60000 ? 1000 : 60000);
+    }
+    tick();
+    return () => window.clearTimeout(timer);
+  }, [records, myPb, lookupRecord]);
   const [loadingMyPb, setLoadingMyPb] = useState(false);
 
   // Multi-select staged roster (up to MAX_RUN_SLOTS = 100!)
@@ -670,6 +688,7 @@ export const TempusBrowser: React.FC<TempusBrowserProps> = ({
                     <span className="font-mono font-semibold text-zinc-100">
                       {formatRunTime(myPb.duration)}
                     </span>
+                    <RunAge date={myPb.date} now={now}/>
                     {wrRecord && myPb.duration > wrRecord.duration && (
                       <span className="font-mono text-[11px] text-zinc-400">
                         (+{(myPb.duration - wrRecord.duration).toFixed(2)}s vs WR)
@@ -737,7 +756,7 @@ export const TempusBrowser: React.FC<TempusBrowserProps> = ({
         </div>
       )}
 
-      {/* Leaderboard List (Multi-Select up to 5 runs without closing!) */}
+      {/* Leaderboard and player lookup */}
       <div className="overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900/40">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 bg-zinc-900/80 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
           <div className="flex items-center gap-1.5">
@@ -826,8 +845,8 @@ export const TempusBrowser: React.FC<TempusBrowserProps> = ({
           </div>
         )}
         {lookupRecord && (
-          <div className="flex items-center justify-between gap-2 border-b border-sky-500/30 bg-sky-950/30 px-3 py-1.5 text-xs">
-            <div className="flex min-w-0 items-center gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sky-500/30 bg-sky-950/30 px-3 py-1.5 text-xs">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
               <span className="rounded bg-sky-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-sky-300">
                 #{lookupRecord.rank ?? '?'}
               </span>
@@ -837,6 +856,7 @@ export const TempusBrowser: React.FC<TempusBrowserProps> = ({
               <span className="font-mono text-[11px] text-zinc-300 tabular-nums">
                 {formatRunTime(lookupRecord.duration)}
               </span>
+              <RunAge date={lookupRecord.date} now={now}/>
               {!lookupRecord.demo_info?.id && (
                 <span className="rounded bg-zinc-800 px-1 py-0.5 text-[9px] text-zinc-500">
                   no demo
@@ -947,9 +967,12 @@ export const TempusBrowser: React.FC<TempusBrowserProps> = ({
                   </div>
 
                   <div className="flex shrink-0 items-center gap-1.5">
-                    <span className="mr-1 font-mono text-[11px] text-zinc-300 tabular-nums">
-                      {formatRunTime(rec.duration)}
-                    </span>
+                    <div className="mr-1 flex flex-col-reverse items-end sm:flex-row sm:items-center sm:gap-4">
+                      <RunAge date={rec.date} now={now}/>
+                      <span className="text-right font-mono text-[11px] text-zinc-200 tabular-nums sm:w-[9ch]">
+                        {formatRunTime(rec.duration)}
+                      </span>
+                    </div>
 
                     <button
                       type="button"

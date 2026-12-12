@@ -13,6 +13,8 @@ import {
   TRI_COLLIDE,
 } from '../engine/BspCollider';
 import { CameraKeyframe, evaluateCameraPath } from '../engine/CameraPath';
+import { waitForCapture } from '../engine/ExportReadiness';
+import { previewRatio, type Graphics } from '../engine/Performance';
 import {
   applyRocketPovOverlay,
   createDronePose,
@@ -30,7 +32,8 @@ import {
 } from '../engine/DroneCamera';
 import { guardDroneSightline } from '../engine/DroneFlightPath';
 import { DroneSections, DroneV3Overrides } from '../engine/DroneV3';
-import { frameDronePlayer } from '../engine/DroneFraming';
+import { DEFAULT_DRONE_V4, raceFrameAt, type DroneV4Settings, type RaceEntry } from '../engine/DroneRace';
+import { frameDronePlayer, widenForPartner } from '../engine/DroneFraming';
 import type { DroneWorkerRequest, DroneWorkerResponse } from '../engine/droneWorker';
 import { ClockStateSnapshot, MasterTickClock, MAX_RUN_SLOTS } from '../engine/MasterClock';
 import {
@@ -64,7 +67,7 @@ import {
   ShotCadenceEvent,
   SyncCameraCue,
 } from '../engine/RunAnalytics';
-import { AudioMix, DEFAULT_AUDIO, nextCue, replayCues } from '../engine/ReplayAudio';
+import { AudioMix, DEFAULT_AUDIO, DEFAULT_MASTER_VOLUME, nextCue, replayCues } from '../engine/ReplayAudio';
 import { SoundEngine } from '../engine/SoundEngine';
 import { loadBspWorld, LoadedBspWorld, MapBundleManifest } from '../render/BspScene';
 import {
@@ -240,6 +243,9 @@ export interface ViewerSettings extends WeaponAppearance {
   jumpHud: JumpHudConfig;
   /** Show green/red gain/loss segments on timeline scrubber */
   showTimelineHeatmap: boolean;
+  showHighlights: boolean;
+  previewScale: number;
+  savedGraphics?: Graphics;
   /** Which loaded slot acts as the Reference (REF) run for all comparisons & splits */
   refSlot: number;
   /** Custom CSS hex colors for runner slots 1..5 */
@@ -252,6 +258,7 @@ export interface ViewerSettings extends WeaponAppearance {
   chaseSlot: number;
   /** Predictive Drone Camera algorithm version (`v1` classic vs `v2` spiral/pull-back + strict wall-caution) */
   droneVersion: DroneVersion;
+  droneV4: DroneV4Settings;
   droneV3Overrides: DroneV3Overrides;
   droneSections: DroneSections;
   showDroneV3Path: boolean;
@@ -303,6 +310,9 @@ export interface HudFrameSnapshot {
   recentShotSlot: number;
   droneStatus: 'idle' | 'planning' | 'ready';
   droneMetrics: DronePlanMetrics | null;
+  droneFocus: number;
+  dronePartner: number;
+  raceTimeline?: Pick<DroneTrackData, 'ticks' | 'focus' | 'cutTimes' | 'segId'>;
   droneHasNudge: boolean;
   activeSyncCues: SyncCameraCue[];
   activeSyncRunId: string | null;
@@ -426,7 +436,7 @@ export class DualPovRenderer {
     lightingExposure: 1.0,
     lightingAmbientLift: 0.08,
     soundMuted: false,
-    soundVolume: 0.4,
+    soundVolume: DEFAULT_MASTER_VOLUME,
     audioMix: DEFAULT_AUDIO,
     useTf2Sounds: true,
     ghostModelStyle: 'tf2',
@@ -484,12 +494,15 @@ export class DualPovRenderer {
     showInputKeys: true,
     jumpHud: { ...DEFAULT_JUMP_HUD_CONFIG },
     showTimelineHeatmap: true,
+    showHighlights: true,
+    previewScale: 1,
     refSlot: 0,
     slotColors: [...SLOT_CSS_HEX],
     slotModelOverrides: new Array<SlotModelOverride>(MAX_RUN_SLOTS).fill('global'),
     sharedCameraMode: 'drone',
     chaseSlot: 0,
     droneVersion: 'v3',
+    droneV4: { ...DEFAULT_DRONE_V4 },
     droneV3Overrides: {},
     droneSections: {},
     showDroneV3Path: false,
@@ -511,12 +524,15 @@ export class DualPovRenderer {
   private colliderMapName: string | null = null;
   private dronePlans = new Map<string, DroneTrackData>();
   private displayedV3Key = '';
+  private displayedV4Key = '';
+  private raceRoster?: { anchor: number; slots: number[]; offsets: number[]; key: string };
   private v3TuningKey = '';
   private sectionKeys = new Map<string,string>();
   private previewPlan?: DroneTrackData;
   private previewLine?: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>;
   private droneRequestId = 0;
   private dronePlanningKey: string | null = null;
+  private droneFailure: string | null = null;
   private liveDroneFallback = new LiveDroneFallback();
   // Cinematic Rocket POV cues cache & disabled lookup (zero per-frame alloc)
   private rocketPovCache = new Map<string, SolvedRocketPovCue[]>();
@@ -600,7 +616,7 @@ export class DualPovRenderer {
       antialias: true,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(previewRatio(window.devicePixelRatio, this.settings.previewScale));
     this.renderer.setScissorTest(true);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
@@ -690,8 +706,8 @@ export class DualPovRenderer {
           const activeMap = this.world?.manifest.mapName;
           if (activeMap && msg.cacheKey.startsWith(`${activeMap}|`)) {
             this.dronePlans.set(msg.cacheKey, msg.plan);
-            if (msg.cacheKey.includes('|v3|')) {
-              const versions = [...this.dronePlans.keys()].filter(key => key.includes('|v3|'));
+            if (/\|v[34]\|/.test(msg.cacheKey)) {
+              const versions = [...this.dronePlans.keys()].filter(key => /\|v[34]\|/.test(key));
               if (versions.length > 12) this.dronePlans.delete(versions[0]);
             }
           }
@@ -701,12 +717,14 @@ export class DualPovRenderer {
           this.emitHudNow();
         } else if (msg.type === 'error') {
           console.warn('[DroneWorker]', msg.message);
+          if (msg.requestId === undefined || msg.requestId === this.droneRequestId) this.droneFailure = msg.message;
           this.dronePlanningKey = null;
           this.emitHudNow();
         }
       };
       worker.onerror = (err) => {
         console.warn('[DroneWorker error]', err.message);
+        this.droneFailure = err.message || 'Drone worker stopped.';
         this.dronePlanningKey = null;
       };
       this.droneWorker = worker;
@@ -716,7 +734,7 @@ export class DualPovRenderer {
     }
   }
 
-  private getEffectiveDroneSlot(): number {
+  private getManualDroneSlot(): number {
     let idx = this.settings.chaseSlot;
     if (!this.slots[idx]?.track) {
       const found = this.slots.findIndex((s) => s.track !== null);
@@ -725,8 +743,38 @@ export class DualPovRenderer {
     return idx;
   }
 
+  private get leaderMode(): boolean {
+    return this.settings.droneVersion === 'v4' && this.settings.droneV4.mode === 'leader';
+  }
+
+  private getEffectiveDroneSlot(): number {
+    const manual = this.getManualDroneSlot();
+    if (!this.leaderMode) return manual;
+    const key = this.getDronePlanCacheKey(manual);
+    const plan = key && (this.dronePlans.get(key) ?? this.previousV4Plan(key));
+    if (!plan || !plan.focus) return manual;
+    return plan.focus[raceFrameAt(plan, this.clock.relativeTick)];
+  }
+
+  private getRaceRoster() {
+    const manual = this.getManualDroneSlot();
+    const cached = this.raceRoster;
+    if (cached && cached.anchor === manual && cached.slots.every(i => cached.offsets[i] === this.clock.offsets[i])) {
+      return cached;
+    }
+    const anchor = this.slots[manual]?.track?.metadata;
+    const result: number[] = [];
+    if (anchor) this.slots.forEach(({ track }, i) => {
+      const m = track?.metadata;
+      if (m && m.mapName === anchor.mapName && m.zoneType === anchor.zoneType &&
+        m.zoneIndex === anchor.zoneIndex && track.tickCount) result.push(i);
+    });
+    const key = JSON.stringify(result.map(i => [i, this.slots[i].track!.metadata.runId, this.clock.offsets[i] || 0]));
+    return this.raceRoster = { anchor: manual, slots: result, offsets: this.clock.offsets.slice(), key };
+  }
+
   private getDronePlanConfig(): DronePlanConfig {
-    const activeRun = this.slots[this.getEffectiveDroneSlot()]?.track?.metadata.runId;
+    const activeRun = this.slots[this.getManualDroneSlot()]?.track?.metadata.runId;
     return {
       preset: this.settings.dronePreset,
       sections: this.settings.droneVersion === 'v3' && activeRun ? this.settings.droneSections[activeRun] : undefined,
@@ -742,7 +790,22 @@ export class DualPovRenderer {
     const track = this.slots[slotIndex]?.track;
     const mapName = this.world?.manifest.mapName;
     if (!track || !mapName) return null;
-    return `${mapName}|${track.metadata.runId}|${this.settings.droneVersion}|${this.settings.dronePreset}|${this.settings.droneDistanceScale.toFixed(2)}|${this.settings.droneDynamicFov ? 1 : 0}|${Math.round(this.settings.fovDesired)}${this.v3TuningKey}${this.settings.droneVersion === 'v3' ? this.sectionKeys.get(track.metadata.runId) ?? '' : ''}`;
+    const s = this.settings;
+    let subject = track.metadata.runId;
+    if (this.leaderMode) {
+      const roster = this.getRaceRoster();
+      if (roster.slots.length > 1) subject = roster.key;
+    }
+    const tuning = this.leaderMode ? JSON.stringify(s.droneV4) : this.v3TuningKey;
+    return `${mapName}|${subject}|${s.droneVersion}|${s.dronePreset}|${s.droneDistanceScale.toFixed(2)}|${s.droneDynamicFov ? 1 : 0}|${Math.round(s.fovDesired)}${tuning}${s.droneVersion === 'v3' ? this.sectionKeys.get(track.metadata.runId) ?? '' : ''}`;
+  }
+
+  private previousV4Plan(key: string): DroneTrackData | undefined {
+    // Keep flying while settings change only if the recordings and their offsets still match.
+    const end = key.lastIndexOf('|v4|');
+    if (end >= 0 && this.displayedV4Key.startsWith(key.slice(0, end + 4))) {
+      return this.dronePlans.get(this.displayedV4Key);
+    }
   }
 
   private getDisplayedDronePlan(slotIndex: number): DroneTrackData | undefined {
@@ -751,9 +814,11 @@ export class DualPovRenderer {
     const plan = this.dronePlans.get(key);
     if (plan) {
       if (this.settings.droneVersion === 'v3') this.displayedV3Key = key;
+      if (this.settings.droneVersion === 'v4') this.displayedV4Key = key;
       return plan;
     }
     this.ensureDronePlanForActiveSlot();
+    if (this.settings.droneVersion === 'v4') return this.previousV4Plan(key);
     // Keep flying the same recording's previous route while the worker applies an edit.
     const prefix = `${this.world?.manifest.mapName}|${this.slots[slotIndex].track?.metadata.runId}|v3|`;
     if (this.settings.droneVersion === 'v3' && this.displayedV3Key.startsWith(prefix)) {
@@ -823,13 +888,16 @@ export class DualPovRenderer {
     const mapName = this.world?.manifest.mapName;
     if (!mapName || this.colliderMapName !== mapName) return;
 
-    const slotIdx = this.getEffectiveDroneSlot();
+    const slotIdx = this.getManualDroneSlot();
     const track = this.slots[slotIdx]?.track;
     const key = this.getDronePlanCacheKey(slotIdx);
     if (!track || !key) return;
     if (this.dronePlans.has(key) || this.dronePlanningKey === key) return;
+    // Let the next render queue only the latest race after a burst of Sync Lab edits.
+    if (this.leaderMode && this.dronePlanningKey) return;
 
     this.dronePlanningKey = key;
+    this.droneFailure = null;
     this.droneRequestId++;
     const req: DroneWorkerRequest = {
       type: 'planDrone',
@@ -839,6 +907,17 @@ export class DualPovRenderer {
       trackInput: extractDroneTrackInput(track),
       config: this.getDronePlanConfig(),
     };
+    if (this.leaderMode) {
+      const { slots } = this.getRaceRoster();
+      if (slots.length > 1) {
+        const entries: RaceEntry[] = slots.map(slot => {
+          const runner = this.slots[slot].track!;
+          return { slot, offset: this.clock.offsets[slot] || 0, metadata: runner.metadata,
+            track: extractDroneTrackInput(runner) };
+        });
+        req.race = { entries, options: this.settings.droneV4 };
+      }
+    }
     this.droneWorker.postMessage(req);
     this.emitHudNow();
   }
@@ -1211,6 +1290,42 @@ export class DualPovRenderer {
     return this.sound;
   }
 
+  /** Prime lazy scene resources at the actual in-point before either recorder starts. */
+  async prepareCapture(tick: number, audio: boolean, report: (message: string) => void, signal?: AbortSignal) {
+    const world = this.world;
+    if (!world || !this.slots.some(s => s.track)) throw new Error('Load a map and a replay before recording.');
+    const drone = this.settings.viewMode === 'shared-world' && this.settings.sharedCameraMode === 'drone';
+    const before = this.clock.relativeTick, playing = this.clock.playing;
+    this.clock.playing = false;
+    try {
+      this.clock.seekRelativeTick(tick);
+      if (this.settings.showProjectiles && this.settings.useTf2Projectiles) {
+        for (const slot of this.slots) if (slot.track) slot.proj.prepareModels(slot.track.projectiles);
+      }
+      if (audio) this.sound.unlock();
+      await waitForCapture({
+        signal, report, audio: audio ? this.sound.ensurePreloaded() : undefined,
+        camera: () => {
+          if (this.disposed || this.contextLost || world !== this.world) throw new Error('Scene changed during preparation. Retry the recording.');
+          if (!drone) return null;
+          const key = this.getDronePlanCacheKey(this.getManualDroneSlot());
+          if (key && this.dronePlans.get(key)?.tickCount) return null;
+          if (!this.droneWorker || this.droneFailure) {
+            throw new Error('Drone planning failed. Try another camera or reload the map. ' + (this.droneFailure ?? ''));
+          }
+          this.ensureDronePlanForActiveSlot();
+          return this.colliderMapName === world.manifest.mapName ? 'Planning drone flight…' : 'Preparing map collision data…';
+        },
+        warmFrame: () => this.renderFrame(0),
+      });
+    } finally {
+      this.clock.seekRelativeTick(before);
+      this.clock.playing = playing;
+      this.lastFrameTime = performance.now();
+      this.emitHudNow();
+    }
+  }
+
   /**
    * Returns the maximum safe WebGL renderbuffer dimension supported by this GPU.
    */
@@ -1234,7 +1349,7 @@ export class DualPovRenderer {
       this.renderer.setSize(safeW, safeH, false);
     } else {
       this.resolutionLockOverride = null;
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      this.renderer.setPixelRatio(previewRatio(window.devicePixelRatio, this.settings.previewScale));
       this.resize();
     }
   }
@@ -1286,6 +1401,7 @@ export class DualPovRenderer {
    * into the WebGL drawing buffer for WebCodecs capture.
    */
   stepOfflineFrame(dt: number, elapsedSec: number, audioTimeSec: number | null): void {
+    if (this.contextLost || this.disposed) throw new Error('Rendering stopped because the graphics context was lost.');
     this.elapsedSeconds = elapsedSec;
     if (dt > 0) {
       this.clock.advance(dt);
@@ -1308,7 +1424,7 @@ export class DualPovRenderer {
       this.sound.muted = this.offlineSavedMuted;
       this.offlineSavedMuted = null;
     }
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(previewRatio(window.devicePixelRatio, this.settings.previewScale));
     this.resize();
     this.lastFrameTime = performance.now();
     this.emitHudNow();
@@ -1618,7 +1734,9 @@ export class DualPovRenderer {
     if (!refTrack) return false;
 
     let anchorIdx = refIdx;
-    if (this.settings.viewMode === 'pov-ghost' && this.slots[this.settings.povSlot]?.track) {
+    if (this.settings.viewMode === 'shared-world' && this.settings.sharedCameraMode === 'drone' && this.leaderMode) {
+      anchorIdx = this.getEffectiveDroneSlot();
+    } else if (this.settings.viewMode === 'pov-ghost' && this.slots[this.settings.povSlot]?.track) {
       anchorIdx = this.settings.povSlot;
     } else if (
       this.settings.viewMode === 'shared-world' &&
@@ -1740,6 +1858,7 @@ export class DualPovRenderer {
   }
 
   updateSettings(partial: Partial<ViewerSettings>): void {
+    const oldScale = this.settings.previewScale;
     const prevMode = this.settings.viewMode;
     const prevColorMode = this.settings.trailColorMode;
     const colorsChanged = partial.slotColors !== undefined;
@@ -1748,6 +1867,10 @@ export class DualPovRenderer {
       this.sectionKeys = new Map(Object.entries(partial.droneSections).map(([run,list])=>[run,'|'+JSON.stringify(list)]));
     }
     this.settings = { ...this.settings, ...partial };
+    if (this.settings.previewScale !== oldScale && !this.resolutionLockOverride) {
+      this.renderer.setPixelRatio(previewRatio(window.devicePixelRatio, this.settings.previewScale));
+      this.resize();
+    }
     const custom = this.settings.droneV3Overrides[this.settings.dronePreset];
     this.v3TuningKey = this.settings.droneVersion === 'v3' && custom ? '|' + JSON.stringify(custom) : '';
 
@@ -2021,6 +2144,7 @@ export class DualPovRenderer {
   }
 
   private rebuildComparisonsAndClock(): void {
+    this.raceRoster = undefined;
     const refIdx = this.getEffectiveRefSlot();
     const refTrack = this.slots[refIdx]?.track ?? null;
     for (let i = 0; i < this.slots.length; i++) {
@@ -2079,6 +2203,7 @@ export class DualPovRenderer {
     this.mainCollider = null;
     this.colliderMapName = null;
     this.dronePlans.clear();
+    this.droneFailure = null;
     this.rocketPovCache.clear();
     this.dronePlanningKey = null;
     this.liveDroneFallback.reset();
@@ -2135,7 +2260,7 @@ export class DualPovRenderer {
       (this.settings.sharedCameraMode === 'chase' || this.settings.sharedCameraMode === 'drone') &&
       this.slots[this.settings.chaseSlot]?.track
     ) {
-      focusSlot = this.settings.chaseSlot;
+      focusSlot = this.settings.sharedCameraMode === 'drone' ? this.getEffectiveDroneSlot() : this.settings.chaseSlot;
     } else if (
       this.settings.viewMode === 'dual-pov' &&
       this.settings.layout === 'single-b' &&
@@ -2153,6 +2278,7 @@ export class DualPovRenderer {
     const droneSlot = this.getEffectiveDroneSlot();
     const droneKey = this.getDronePlanCacheKey(droneSlot);
     const activeDronePlan = droneKey ? (this.dronePlans.get(droneKey) ?? null) : null;
+    const displayed = activeDronePlan ?? (droneKey && this.leaderMode ? this.previousV4Plan(droneKey) : undefined);
     const droneStatus: 'idle' | 'planning' | 'ready' =
       this.settings.sharedCameraMode !== 'drone'
         ? 'idle'
@@ -2190,6 +2316,10 @@ export class DualPovRenderer {
       recentShotSlot: focusSlot,
       droneStatus,
       droneMetrics: activeDronePlan?.metrics ?? null,
+      droneFocus: droneSlot,
+      dronePartner: displayed?.partner?.[raceFrameAt(displayed, this.clock.relativeTick)] ?? -1,
+      raceTimeline: activeDronePlan?.focus && this.settings.viewMode === 'shared-world' &&
+        this.settings.sharedCameraMode === 'drone' ? activeDronePlan : undefined,
       droneHasNudge,
       activeSyncCues: this.slots[droneSlot]?.stats?.syncCues ?? [],
       activeSyncRunId: this.slots[droneSlot]?.track?.metadata.runId ?? null,
@@ -2280,6 +2410,7 @@ export class DualPovRenderer {
     let dynLightCount = 0;
     const dynPos = this.sharedLighting.uDynLightPos.value;
     const dynCol = this.sharedLighting.uDynLightCol.value;
+    const droneFocus = this.settings.sharedCameraMode === 'drone' ? this.getEffectiveDroneSlot() : -1;
 
     for (let i = 0; i < this.slots.length; i++) {
       const slot = this.slots[i];
@@ -2294,7 +2425,7 @@ export class DualPovRenderer {
           slot.telemetrySample.valid = false;
         }
         if (this.settings.viewMode === 'shared-world' && this.settings.sharedCameraMode === 'drone' &&
-          this.settings.droneVersion !== 'v1' && i === this.getEffectiveDroneSlot()) {
+          this.settings.droneVersion !== 'v1' && (i === droneFocus || this.leaderMode)) {
           slot.track.stabilizeDroneOrigin(demoTick, slot.sample);
         }
         slot.ghost.update(slot.sample, this.elapsedSeconds, tickRate);
@@ -2438,9 +2569,8 @@ export class DualPovRenderer {
         ? this.settings.povSlot
         : Math.max(0, this.slots.findIndex((s) => s.track !== null));
     } else if (mode === 'shared-world') {
-      activeFocusIdx =
-        (this.settings.sharedCameraMode === 'chase' ||
-          this.settings.sharedCameraMode === 'drone') &&
+      activeFocusIdx = this.settings.sharedCameraMode === 'drone' ? this.getEffectiveDroneSlot() :
+        this.settings.sharedCameraMode === 'chase' &&
         this.slots[this.settings.chaseSlot]?.track
           ? this.settings.chaseSlot
           : Math.max(0, this.slots.findIndex((s) => s.track !== null));
@@ -2638,7 +2768,7 @@ export class DualPovRenderer {
     this.rocketPovActiveNow = false;
 
     if (this.settings.sharedCameraMode === 'drone') {
-      const targetIdx = this.getEffectiveDroneSlot();
+      const targetIdx = primarySharedIdx;
       const target = this.slots[targetIdx];
       const demoTick = this.clock.getDemoTickForSlot(targetIdx);
       if (target?.track && target.sample.valid && demoTick !== null) {
@@ -2648,7 +2778,7 @@ export class DualPovRenderer {
 
         const plan = this.getDisplayedDronePlan(targetIdx);
         if (plan) {
-          evaluateDroneTrack(plan, demoTick, _dronePose);
+          evaluateDroneTrack(plan, plan.focus ? this.clock.relativeTick : demoTick, _dronePose);
         } else {
           // First plan for this recording is still being calculated.
           target.track.sampleAtDemoTick(demoTick + this.clock.tickRate * 0.5, _droneFutureSample);
@@ -2739,7 +2869,7 @@ export class DualPovRenderer {
           // manual orbit, or an overlay still needs a live collision check.
           const checkedFlight = plan?.flightCuts && !hasLiveNudge && !inRocketPov;
           if (this.mainCollider && checkedFlight) {
-            if (this.settings.droneVersion !== 'v3') {
+            if (this.settings.droneVersion !== 'v3' && this.settings.droneVersion !== 'v4') {
               guardDroneSightline(this.mainCollider, _dronePose, _chaseTarget.x, _chaseTarget.y, _chaseTarget.z);
             }
             camX = _dronePose.x;
@@ -2835,6 +2965,9 @@ export class DualPovRenderer {
             _dronePose.z = camZ;
             frameDronePlayer(_dronePose, s.originX, s.originZ, -s.originY,
               s.originZ + (s.viewOffsetZ || 64) + 8, fullW / Math.max(1, fullH));
+            const partner = plan?.partner?.[raceFrameAt(plan, this.clock.relativeTick)] ?? -1;
+            const other = this.slots[partner]?.sample;
+            if (other?.valid) widenForPartner(_dronePose, other, fullW / Math.max(1, fullH));
             yaw = _dronePose.yaw;
             pitch = _dronePose.pitch;
             fov = _dronePose.fov;
@@ -3080,7 +3213,7 @@ export class DualPovRenderer {
   private updateDronePathPreview(): void {
     let plan: DroneTrackData | undefined;
     if ((this.settings.showDroneV3Path || this.settings.sharedCameraMode === 'drone') &&
-      this.settings.droneVersion === 'v3' && this.settings.viewMode === 'shared-world') {
+      (this.settings.droneVersion === 'v3' || this.settings.droneVersion === 'v4') && this.settings.viewMode === 'shared-world') {
       plan = this.getDisplayedDronePlan(this.getEffectiveDroneSlot());
     }
     this.world?.setOpenDoors(plan?.openDoors);

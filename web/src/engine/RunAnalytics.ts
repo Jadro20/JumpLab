@@ -86,6 +86,7 @@ export interface RunSummaryStats {
   playerClass: string;
   durationSeconds: number;
   topHorizontalSpeed: number;
+  peakSpeedRelTick: number;
   avgHorizontalSpeed: number;
   inAirPercent: number;
   crouchedPercent: number;
@@ -132,6 +133,7 @@ export function computeRunStats(track: RunTrack): RunSummaryStats {
   const runEnd = track.metadata.runEndTick;
 
   let topSpeed = 0;
+  let peakSpeedRelTick = 0;
   let speedSum = 0;
   let speedSamples = 0;
   let airTicks = 0;
@@ -180,7 +182,10 @@ export function computeRunStats(track: RunTrack): RunSummaryStats {
 
   for (let i = startIdx; i <= endIdx; i++) {
     const hs = Math.hypot(track.velX[i], track.velY[i]);
-    if (hs > topSpeed && hs < 5500) topSpeed = hs;
+    if (hs > topSpeed && hs < 5500) {
+      topSpeed = hs;
+      peakSpeedRelTick = track.ticks[i] - runStart;
+    }
     speedSum += Math.min(hs, 5500);
     speedSamples++;
 
@@ -252,6 +257,7 @@ export function computeRunStats(track: RunTrack): RunSummaryStats {
     playerClass: track.metadata.playerClass,
     durationSeconds: durSec,
     topHorizontalSpeed: Math.round(topSpeed),
+    peakSpeedRelTick,
     avgHorizontalSpeed: Math.round(speedSum / denom),
     inAirPercent: Math.round((airTicks / denom) * 100),
     crouchedPercent: Math.round((crouchTicks / denom) * 100),
@@ -593,13 +599,15 @@ export function findRecentShotEvent(
   return latest;
 }
 
+type ComparisonTrack = Pick<RunTrack, 'tickCount' | 'ticks' | 'originX' | 'originY' | 'originZ' | 'metadata'>;
+
 /**
  * Matches `cmpTrack` spatially along `refTrack`'s 3D path to compute live
  * time-ahead / time-behind (`timeGapSec`) and timeline gain/loss buckets.
  */
 export function computeComparisonAnalysis(
-  refTrack: RunTrack,
-  cmpTrack: RunTrack,
+  refTrack: ComparisonTrack,
+  cmpTrack: ComparisonTrack,
 ): RunComparisonAnalysis {
   const nCmp = cmpTrack.tickCount;
   const nRef = refTrack.tickCount;
@@ -625,7 +633,7 @@ export function computeComparisonAnalysis(
 
   // Locate each track's active [runStart, runEnd] index span, trimming any finish-tick
   // teleport back to spawn so spatial matching never sees post-finish spawn positions.
-  const findActiveRange = (track: RunTrack, rStart: number, rEnd: number): [number, number] => {
+  const findActiveRange = (track: ComparisonTrack, rStart: number, rEnd: number): [number, number] => {
     const n = track.tickCount;
     let s = 0;
     while (s < n - 1 && track.ticks[s] < rStart) s++;

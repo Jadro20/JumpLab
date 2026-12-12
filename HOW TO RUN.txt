@@ -1,5 +1,5 @@
 ============================================================
-  JumpLab — How to Launch (Quick Guide)
+  JumpLab v1.2.0 — How to Launch (Quick Guide)
   Made by Jadro (Discord: Jadro)
   https://github.com/Jadro20/jumplab
 ============================================================
@@ -23,12 +23,29 @@
    When you're done, simply close that window (or press Ctrl+C).
 
 4. LOAD YOUR FIRST RUN
-   - Click the orange "Load Runs" button in the top-left corner.
-   - Browse the "Tempus" tab to pick any map & run, OR drag and
-     drop any local .dem file straight onto the browser window.
-   - Press "?" anytime inside JumpLab to see all shortcuts!
+   - Pick Browse Tempus, Local file or Record ID. You can also
+     drop a .dem onto the viewer and choose a player and ticks.
+   - Click a cached run to watch it. Choose Compare to pick
+     two cached runs on the same map.
+   - Press Space to play. Use Load Runs to add more runners.
+
+5. FIND THE CONTROLS
+   - Dual POV shows two runs. POV + Ghost follows one runner.
+     Shared Race gives you Drone, Chase and Free cameras.
+   - Open View for quick changes, JumpHUD for the HUD or Mix
+     for audio. Detailed controls are in Settings.
+   - Press / to find a setting or ? for keyboard shortcuts.
+     Esc clears a search or closes the active panel.
+
+6. REVIEW AND RECORD
+   - Open Highlights by the timeline. Click a moment to seek or
+     use its loop icon to play it repeatedly. Open Export to
+     record that A-B loop. Wait for scene preparation to finish.
+   - If playback is slow, try View -> Performance -> Balanced
+     or Low. Restore custom mix recovers your last manual setup.
+   - See docs/viewer-guide.md for controls and troubleshooting.
 
 TIP: If TF2 is installed on a custom drive and textures/sounds
 didn't auto-detect, click the Settings gear (top-right) ->
-"Steam TF2 & FastDL Mirrors" and enter your "...\Team Fortress 2\tf"
-folder path.
+System -> Game files. Enter your "...\Team Fortress 2\tf" folder
+path and click Save Server Config.

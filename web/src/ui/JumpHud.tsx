@@ -390,7 +390,7 @@ const PaneHud: React.FC<PaneHudProps> = ({
   const activeSpeedo = telemetry?.valid ? telemetry.speedo : fallbackSpeedo;
 
   return (
-    <div className={`pointer-events-none absolute ${positionClass} flex flex-col justify-between overflow-hidden p-2.5`}>
+    <div className={`dual-hud-pane pointer-events-none absolute ${positionClass} flex flex-col justify-between overflow-hidden p-2.5`}>
       {/* Top Bar: Player + Run Clock */}
       <div className="flex items-start justify-between gap-2 min-w-0">
         <div
@@ -455,7 +455,7 @@ const PaneHud: React.FC<PaneHudProps> = ({
       <div className="flex flex-col gap-1.5 min-w-0">
         {shotCadenceNode && <div className="flex justify-start min-w-0">{shotCadenceNode}</div>}
 
-        <div className="flex items-end justify-between gap-2 min-w-0">
+        <div className="dual-hud-readouts flex items-end justify-between gap-2 min-w-0">
           {/* Bottom-Left: Input Keys (WASD / DUCK / JUMP / M1 / M2 + Demoman Sticky Charge/Stickies) or minimal GND/WTR fallback */}
           <div className="flex min-w-0 items-end gap-1">
             {showInputKeys && telemetry?.valid ? (

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { beginRenderAsset } from '../engine/ExportReadiness';
 
 export const finishes = {
   stock: 'Stock TF2', australium: 'Australium', jungle: 'TF2 jungle camo pattern', desert: 'TF2 desert camo pattern',
@@ -30,13 +31,15 @@ const textures = new Map<string, THREE.Texture | null>();
 function finishTexture(key: string) {
   if (!textures.has(key)) {
     textures.set(key,null);
+    const loaded = beginRenderAsset();
     new THREE.TextureLoader().load('/api/tf2/weapon-finish/'+key, texture => {
+      loaded();
       texture.flipY=false;
       texture.wrapS=texture.wrapT=THREE.RepeatWrapping;
       texture.colorSpace=THREE.SRGBColorSpace;
       texture.needsUpdate=true;
       textures.set(key,texture);
-    },undefined,()=>{ /* Missing local game texture uses the stock material. */ });
+    },undefined,loaded);
   }
   return textures.get(key);
 }

@@ -260,46 +260,49 @@ async function encodeAudioBufferToOpus(
     },
   });
 
-  encoder.configure(cfg);
+  try {
+    encoder.configure(cfg);
 
-  const frameSize = 960; // 20 ms @ 48 kHz
-  const totalSamples = audioBuf.length;
-  const ch0 = audioBuf.getChannelData(0);
-  const ch1 = channels > 1 ? audioBuf.getChannelData(1) : ch0;
+    const frameSize = 960; // 20 ms @ 48 kHz
+    const totalSamples = audioBuf.length;
+    const ch0 = audioBuf.getChannelData(0);
+    const ch1 = channels > 1 ? audioBuf.getChannelData(1) : ch0;
 
-  for (let offset = 0; offset < totalSamples; offset += frameSize) {
-    if (signal?.aborted) {
-      encoder.close();
-      return null;
+    for (let offset = 0; offset < totalSamples; offset += frameSize) {
+      if (signal?.aborted) return null;
+      if (encodeError) throw encodeError;
+
+      const count = Math.min(frameSize, totalSamples - offset);
+      const planar = new Float32Array(count * channels);
+      planar.set(ch0.subarray(offset, offset + count), 0);
+      if (channels > 1) {
+        planar.set(ch1.subarray(offset, offset + count), count);
+      }
+
+      const timestampUs = Math.round((offset / sampleRate) * 1_000_000);
+      const audioData = new AudioData({
+        format: 'f32-planar',
+        sampleRate,
+        numberOfFrames: count,
+        numberOfChannels: channels,
+        timestamp: timestampUs,
+        data: planar,
+      });
+      try {
+        encoder.encode(audioData);
+      } finally {
+        audioData.close();
+      }
+
+      if (encoder.encodeQueueSize > 16) {
+        await new Promise((r) => setTimeout(r, 0));
+      }
     }
-    if (encodeError) throw encodeError;
 
-    const count = Math.min(frameSize, totalSamples - offset);
-    const planar = new Float32Array(count * channels);
-    planar.set(ch0.subarray(offset, offset + count), 0);
-    if (channels > 1) {
-      planar.set(ch1.subarray(offset, offset + count), count);
-    }
-
-    const timestampUs = Math.round((offset / sampleRate) * 1_000_000);
-    const audioData = new AudioData({
-      format: 'f32-planar',
-      sampleRate,
-      numberOfFrames: count,
-      numberOfChannels: channels,
-      timestamp: timestampUs,
-      data: planar,
-    });
-    encoder.encode(audioData);
-    audioData.close();
-
-    if (encoder.encodeQueueSize > 16) {
-      await new Promise((r) => setTimeout(r, 0));
-    }
+    await encoder.flush();
+  } finally {
+    if (encoder.state !== 'closed') encoder.close();
   }
-
-  await encoder.flush();
-  encoder.close();
   if (encodeError) throw encodeError;
 
   return {
@@ -347,10 +350,10 @@ export async function runStudioExport(
       clock.minRelativeTick,
       Math.min(clock.maxRelativeTick, options.customStartSec * tickRate),
     );
-    endTick = Math.max(
-      startTick + 1,
-      Math.min(clock.maxRelativeTick, options.customEndSec * tickRate),
-    );
+    endTick = Math.min(clock.maxRelativeTick, options.customEndSec * tickRate);
+  }
+  if (!Number.isFinite(endTick - startTick) || endTick <= startTick) {
+    throw new Error('Choose an end time after the start within this replay.');
   }
 
   const demoDurationSec = Math.max(0.1, (endTick - startTick) / tickRate);
@@ -374,10 +377,10 @@ export async function runStudioExport(
     );
   }
 
-  // Preload TF2 WAVs before offline capture starts
-  if (options.includeAudio) {
-    await engine.getSoundEngine().ensurePreloaded();
-  }
+  await engine.prepareCapture(startTick, options.includeAudio, detail => onProgress({
+    phase: 'preparing', currentFrame: 0, totalFrames, percent: 0, elapsedSec: 0, etaSec: null, detail,
+  }), signal);
+  signal?.throwIfAborted();
 
   // Save playback state to restore cleanly after render
   const prevTick = clock.relativeTick;
@@ -413,8 +416,6 @@ export async function runStudioExport(
     },
   });
 
-  videoEncoder.configure(picked.config);
-
   // Downsample canvas when supersampling (1.5x SSAA) or if GPU clamped canvas dims
   let downsampleCanvas: HTMLCanvasElement | null = null;
   let downsampleCtx: CanvasRenderingContext2D | null = null;
@@ -427,6 +428,7 @@ export async function runStudioExport(
     [];
 
   try {
+    videoEncoder.configure(picked.config);
     clock.seekRelativeTick(startTick);
     clock.reverse = false;
     clock.loopEnabled = false;
@@ -448,10 +450,9 @@ export async function runStudioExport(
         alpha: false,
         colorSpace: 'srgb',
       });
-      if (downsampleCtx) {
-        downsampleCtx.imageSmoothingEnabled = true;
-        downsampleCtx.imageSmoothingQuality = 'high';
-      }
+      if (!downsampleCtx) throw new Error('Cannot create the export canvas. Try a smaller resolution.');
+      downsampleCtx.imageSmoothingEnabled = true;
+      downsampleCtx.imageSmoothingQuality = 'high';
     }
 
     const dtFrame = 1 / fps;
@@ -482,8 +483,11 @@ export async function runStudioExport(
         duration: frameDurationUs,
       });
 
-      videoEncoder.encode(vFrame, { keyFrame: f % keyFrameInterval === 0 });
-      vFrame.close();
+      try {
+        videoEncoder.encode(vFrame, { keyFrame: f % keyFrameInterval === 0 });
+      } finally {
+        vFrame.close();
+      }
 
       // Apply encoder backpressure so RAM stays flat even on 4K 60fps renders
       while (videoEncoder.encodeQueueSize > 6) {
@@ -531,6 +535,7 @@ export async function runStudioExport(
 
     await videoEncoder.flush();
     if (encodeError) throw encodeError;
+    if (!videoChunks.length) throw new Error('No video frames were encoded. Try a different codec or lower resolution.');
   } finally {
     try {
       if (videoEncoder.state !== 'closed') videoEncoder.close();

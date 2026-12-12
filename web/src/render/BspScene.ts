@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { beginRenderAsset } from '../engine/ExportReadiness';
 import { identifyDroneBrushGroups, DroneBrushFaces } from '../engine/ReplayDoors';
 import {
   createSharedLightingUniforms,
@@ -604,7 +605,9 @@ export async function loadBspWorld(
       const texUrl = m.textureUrl.includes('?')
         ? `${m.textureUrl}&${vq}`
         : `${m.textureUrl}?${vq}`;
+      const loaded = beginRenderAsset();
       textureLoader.load(texUrl, (tex) => {
+        loaded();
         tex.flipY = false;
         tex.wrapS = THREE.RepeatWrapping;
         tex.wrapT = THREE.RepeatWrapping;
@@ -614,7 +617,7 @@ export async function loadBspWorld(
         ownedTextures.push(tex);
         mat.uniforms.uDiffuseMap.value = tex;
         mat.needsUpdate = true;
-      });
+      }, undefined, loaded);
     }
 
     return mat;

@@ -113,12 +113,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
   // Active render state
   const [rendering, setRendering] = useState(false);
+  const [liveStatus, setLiveStatus] = useState('');
   const [progress, setProgress] = useState<StudioExportProgress | null>(null);
   const [lastResult, setLastResult] = useState<StudioExportResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  useEffect(() => () => abortRef.current?.abort(), []);
 
-  // Sync defaults when opening modal
+  // Sample playback settings on entry. Studio temporarily changes the clock while encoding.
   useEffect(() => {
     if (!open) return;
     setErrorMsg(null);
@@ -127,7 +129,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     setCustomStartSec(Math.max(0, Math.round(Math.max(0, minTimeSec) * 10) / 10));
     setCustomEndSec(Math.round(maxTimeSec * 10) / 10);
     setPlaybackSpeed(hud?.clock.speed ?? 1);
-  }, [open, hasLoop, minTimeSec, maxTimeSec, hud?.clock.speed]);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -153,10 +155,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     rangeEndSec = Math.max(hud.clock.loopA!, hud.clock.loopB!) / tickRate;
   } else if (rangeMode === 'custom') {
     rangeStartSec = Math.max(minTimeSec, Math.min(maxTimeSec, customStartSec));
-    rangeEndSec = Math.max(rangeStartSec + 0.2, Math.min(maxTimeSec, customEndSec));
+    rangeEndSec = Math.min(maxTimeSec, customEndSec);
   }
-  const clipDurationSec = Math.max(0.2, (rangeEndSec - rangeStartSec) / Math.max(0.05, playbackSpeed));
-  const estFrames = Math.ceil(clipDurationSec * fps);
+  const validRange = rangeEndSec > rangeStartSec;
+  const clipDurationSec = validRange ? Math.max(0.1, rangeEndSec - rangeStartSec) / Math.max(0.05, playbackSpeed) : 0;
+  const estFrames = validRange ? Math.max(2, Math.ceil(clipDurationSec * fps)) : 0;
   // VBR real-world average is ~65-75% of target bitrate peak on jump maps
   const estBytes = ((bitrateMbps * 1_000_000 * 0.72 + (includeAudio ? 192_000 : 0)) / 8) * clipDurationSec;
 
@@ -168,6 +171,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     const ac = new AbortController();
     abortRef.current = ac;
 
+    setProgress(null);
     const opts: StudioExportOptions = {
       resolution,
       fps,
@@ -178,7 +182,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       customStartSec,
       customEndSec,
       playbackSpeed,
-      includeAudio,
+      includeAudio: includeAudio && webCodecs.audio,
       includeLeadIn,
       includeWatermark,
     };
@@ -203,15 +207,28 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     abortRef.current?.abort();
   };
 
-  const handleLaunchLive = () => {
-    onStartLiveRecord({
-      resolution: liveResolution,
-      fps: liveFps,
-      bitrateMbps: liveBitrateMbps,
-      codec: liveCodec,
-      includeWatermark,
-    });
-    onClose();
+  const handleLaunchLive = async () => {
+    if (!engine || rendering) return;
+    const ac = new AbortController();
+    abortRef.current = ac;
+    setRendering(true);
+    setErrorMsg(null);
+    setLiveStatus('Preparing live capture…');
+    try {
+      const { loopA, loopB, relativeTick } = engine.clock;
+      const tick = hasLoop ? Math.min(loopA!, loopB!) : relativeTick;
+      await engine.prepareCapture(tick, true, setLiveStatus, ac.signal);
+      ac.signal.throwIfAborted();
+      onStartLiveRecord({
+        resolution: liveResolution, fps: liveFps, bitrateMbps: liveBitrateMbps, codec: liveCodec, includeWatermark,
+      });
+      onClose();
+    } catch (err) {
+      if (!ac.signal.aborted) setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRendering(false);
+      abortRef.current = null;
+    }
   };
 
   const handleToggleWatermark = (checked: boolean) => {
@@ -584,6 +601,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 </div>
               )}
 
+              {!validRange && <p role="alert" className="text-xs text-rose-300">
+                Choose an end time after the start within this replay.
+              </p>}
               {/* Audio Toggle + Summary Strip */}
               <div className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900/70 px-3 py-2">
                 <label className="flex cursor-pointer items-center gap-2 text-zinc-200">
@@ -643,7 +663,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                       {lastResult.width}×{lastResult.height} @ {lastResult.fps} FPS ·{' '}
                       {lastResult.codecLabel} · {lastResult.colorSpaceLabel} ·{' '}
                       {formatBytes(lastResult.sizeBytes)}
-                      {lastResult.hasAudio ? ' · Opus Audio' : ''} · rendered in{' '}
+                      {lastResult.hasAudio ? ' · Opus Audio' : ' · Video only'} · rendered in{' '}
                       {lastResult.renderDurationSec.toFixed(1)}s
                     </div>
                   </div>
@@ -677,7 +697,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                     </button>
                     <button
                       type="button"
-                      disabled={!webCodecs.video || !engine}
+                      disabled={!webCodecs.video || !engine || !validRange}
                       onClick={handleStartStudioRender}
                       className="flex items-center gap-1.5 rounded-lg bg-amber-500 px-4 py-2 text-xs font-bold text-zinc-950 hover:bg-amber-400 disabled:opacity-40"
                     >
@@ -691,6 +711,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           ) : (
             /* Quick Live Record Tab */
             <>
+              <fieldset disabled={rendering} className="min-w-0 space-y-3">
               <div className="rounded-lg border border-zinc-800 bg-zinc-900/70 px-3 py-2 text-[11px] leading-relaxed text-zinc-300">
                 Records your live viewport in real time—ideal when flying Free-Cam manually or
                 scrubbing on the fly. For guaranteed 0 dropped frames &amp; exact BT.709 color on
@@ -801,18 +822,21 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               </div>
 
               {creditCard}
+              </fieldset>
+              {rendering && <p role="status" className="text-xs text-amber-300">{liveStatus}</p>}
+              {errorMsg && <p role="alert" className="text-xs text-rose-300">{errorMsg}</p>}
 
               <div className="flex items-center justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={onClose}
+                  onClick={rendering ? handleCancelRender : onClose}
                   className="rounded-lg border border-zinc-800 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-zinc-300 hover:bg-zinc-800"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
-                  disabled={!engine}
+                  disabled={!engine || rendering}
                   onClick={handleLaunchLive}
                   className="flex items-center gap-1.5 rounded-lg bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-500 disabled:opacity-40"
                 >

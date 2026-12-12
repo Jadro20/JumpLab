@@ -1,4 +1,5 @@
 import { weaponUniforms } from './WeaponSurface';
+import { trackRenderAsset } from '../engine/ExportReadiness';
 import * as THREE from 'three';
 import {
   createSharedLightingUniforms,
@@ -350,7 +351,7 @@ export function loadTf2Model(key: Tf2ModelKey): Promise<LoadedTf2Model | null> {
   const cached = modelCache.get(cacheKey);
   if (cached) return cached;
 
-  const promise = fetchAndDecodeModelBundle(`/api/tf2/models/${encodeURIComponent(key)}/manifest`);
+  const promise = trackRenderAsset(fetchAndDecodeModelBundle(`/api/tf2/models/${encodeURIComponent(key)}/manifest`));
   modelCache.set(cacheKey, promise);
   return promise;
 }
@@ -377,7 +378,7 @@ export function loadTf2CosmeticModel(
   if (itemDef > 0) params.set('itemDef', String(itemDef));
   if (playerClass) params.set('class', playerClass);
   const url = `/api/tf2/cosmetic/manifest?${params.toString()}`;
-  const promise = fetchAndDecodeModelBundle(url);
+  const promise = trackRenderAsset(fetchAndDecodeModelBundle(url));
   modelCache.set(cacheKey, promise);
   return promise;
 }

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { Move, RotateCcw } from 'lucide-react';
 import {
   CrosshairStyle,
@@ -12,6 +12,7 @@ import {
 } from '../engine/JumpHudConfig';
 
 interface JumpHudSettingsSectionProps {
+  tab: HudTab;
   showSpeedoHeighto: boolean;
   showInputKeys: boolean;
   showShotCadenceHud: boolean;
@@ -39,6 +40,7 @@ const POSITION_OPTIONS: { value: HudPositionPreset; label: string }[] = [
 ];
 
 export const JumpHudSettingsSection: React.FC<JumpHudSettingsSectionProps> = ({
+  tab,
   showSpeedoHeighto,
   showInputKeys,
   showShotCadenceHud,
@@ -50,14 +52,13 @@ export const JumpHudSettingsSection: React.FC<JumpHudSettingsSectionProps> = ({
   onChangeShowShotCadenceHud,
   onChangeConfig,
 }) => {
-  const [tab, setTab] = useState<HudTab>('speedo');
 
   return (
-    <div className="space-y-3 rounded-lg border border-zinc-800/85 bg-zinc-900/45 p-3">
+    <div className="space-y-3">
       {/* Header + Drag-to-move + Reset */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-semibold uppercase tracking-wider text-amber-300/90">
-          JumpHUD Studio (Speedo · Heighto · Keys · Crosshair)
+          JumpHUD Studio
         </span>
         <div className="flex items-center gap-1.5">
           <button
@@ -136,30 +137,6 @@ export const JumpHudSettingsSection: React.FC<JumpHudSettingsSectionProps> = ({
         </label>
       </div>
 
-      {/* Sub-tabs */}
-      <div className="grid grid-cols-3 gap-1 rounded-md border border-zinc-800 bg-zinc-950/70 p-0.5">
-        {(
-          [
-            ['speedo', 'Speedo & Heighto'],
-            ['keys', 'Input Keys'],
-            ['crosshair', 'Crosshair'],
-          ] as [HudTab, string][]
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => setTab(id)}
-            className={`rounded px-2 py-1 text-[10px] font-semibold transition ${
-              tab === id
-                ? 'bg-amber-500/20 text-amber-200 ring-1 ring-amber-500/40'
-                : 'text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
       {/* TAB 1: Speedo & Heighto */}
       {tab === 'speedo' && (
         <div className="space-y-2.5 text-[11px]">
@@ -223,6 +200,7 @@ export const JumpHudSettingsSection: React.FC<JumpHudSettingsSectionProps> = ({
             <div>
               <label className="mb-1 block text-[10px] text-zinc-400">Primary Metric</label>
               <select
+                aria-label="Primary metric"
                 value={config.speedoMetric}
                 onChange={(e) =>
                   onChangeConfig({ speedoMetric: e.target.value as SpeedoMetricMode })
@@ -238,6 +216,7 @@ export const JumpHudSettingsSection: React.FC<JumpHudSettingsSectionProps> = ({
               <label className="mb-1 block text-[10px] text-zinc-400">Speed Color</label>
               <div className="flex items-center gap-1">
                 <select
+                  aria-label="Speed color"
                   value={config.speedoColorMode}
                   onChange={(e) =>
                     onChangeConfig({ speedoColorMode: e.target.value as SpeedoColorMode })
@@ -254,6 +233,7 @@ export const JumpHudSettingsSection: React.FC<JumpHudSettingsSectionProps> = ({
                 {config.speedoColorMode === 'custom' && (
                   <input
                     type="color"
+                    aria-label="Custom speed color"
                     value={config.speedoCustomColor}
                     onChange={(e) => onChangeConfig({ speedoCustomColor: e.target.value })}
                     className="h-6 w-7 shrink-0 cursor-pointer rounded border border-zinc-700 bg-transparent p-0"
@@ -274,6 +254,7 @@ export const JumpHudSettingsSection: React.FC<JumpHudSettingsSectionProps> = ({
                 min={0.6}
                 max={2.0}
                 step={0.05}
+                aria-label="Speedo size"
                 value={config.speedoScale}
                 onChange={(e) => onChangeConfig({ speedoScale: Number(e.target.value) })}
                 className="w-full"
@@ -293,6 +274,7 @@ export const JumpHudSettingsSection: React.FC<JumpHudSettingsSectionProps> = ({
                 min={0}
                 max={1}
                 step={0.05}
+                aria-label="Speedo background opacity"
                 value={config.speedoBgOpacity}
                 onChange={(e) => onChangeConfig({ speedoBgOpacity: Number(e.target.value) })}
                 className="w-full"
@@ -311,6 +293,7 @@ export const JumpHudSettingsSection: React.FC<JumpHudSettingsSectionProps> = ({
                 min={1000}
                 max={3500}
                 step={100}
+                aria-label="Speed bar maximum"
                 value={config.speedoBarMax}
                 onChange={(e) => onChangeConfig({ speedoBarMax: Number(e.target.value) })}
                 className="w-full"
@@ -326,6 +309,7 @@ export const JumpHudSettingsSection: React.FC<JumpHudSettingsSectionProps> = ({
                 min={250}
                 max={1500}
                 step={50}
+                aria-label="Height bar maximum"
                 value={config.heightoBarMax}
                 onChange={(e) => onChangeConfig({ heightoBarMax: Number(e.target.value) })}
                 className="w-full"
@@ -338,6 +322,7 @@ export const JumpHudSettingsSection: React.FC<JumpHudSettingsSectionProps> = ({
             <div className="flex items-center justify-between gap-2">
               <label className="text-[10px] text-zinc-400">Position</label>
               <select
+                aria-label="Speedo position"
                 value={config.speedoPosition}
                 onChange={(e) =>
                   onChangeConfig({
@@ -366,6 +351,7 @@ export const JumpHudSettingsSection: React.FC<JumpHudSettingsSectionProps> = ({
                   min={-480}
                   max={480}
                   step={4}
+                  aria-label="Speedo horizontal offset"
                   value={config.speedoOffsetX}
                   onChange={(e) => onChangeConfig({ speedoOffsetX: Number(e.target.value) })}
                   className="w-full"
@@ -381,6 +367,7 @@ export const JumpHudSettingsSection: React.FC<JumpHudSettingsSectionProps> = ({
                   min={-300}
                   max={300}
                   step={4}
+                  aria-label="Speedo vertical offset"
                   value={config.speedoOffsetY}
                   onChange={(e) => onChangeConfig({ speedoOffsetY: Number(e.target.value) })}
                   className="w-full"
@@ -398,6 +385,7 @@ export const JumpHudSettingsSection: React.FC<JumpHudSettingsSectionProps> = ({
             <div>
               <label className="mb-1 block text-[10px] text-zinc-400">Keycap Layout</label>
               <select
+                aria-label="Key layout"
                 value={config.keysLayout}
                 onChange={(e) =>
                   onChangeConfig({ keysLayout: e.target.value as KeysLayoutStyle })
@@ -413,6 +401,7 @@ export const JumpHudSettingsSection: React.FC<JumpHudSettingsSectionProps> = ({
               <label className="mb-1 block text-[10px] text-zinc-400">Active Key Color</label>
               <div className="flex items-center gap-1.5">
                 <select
+                  aria-label="Key color mode"
                   value={config.keysActiveColor === 'auto' ? 'auto' : 'custom'}
                   onChange={(e) =>
                     onChangeConfig({
@@ -427,6 +416,7 @@ export const JumpHudSettingsSection: React.FC<JumpHudSettingsSectionProps> = ({
                 {config.keysActiveColor !== 'auto' && (
                   <input
                     type="color"
+                    aria-label="Active key color"
                     value={config.keysActiveColor}
                     onChange={(e) => onChangeConfig({ keysActiveColor: e.target.value })}
                     className="h-6 w-7 shrink-0 cursor-pointer rounded border border-zinc-700 bg-transparent p-0"
@@ -466,6 +456,7 @@ export const JumpHudSettingsSection: React.FC<JumpHudSettingsSectionProps> = ({
                 min={0.6}
                 max={2.0}
                 step={0.05}
+                aria-label="Key size"
                 value={config.keysScale}
                 onChange={(e) => onChangeConfig({ keysScale: Number(e.target.value) })}
                 className="w-full"
@@ -485,6 +476,7 @@ export const JumpHudSettingsSection: React.FC<JumpHudSettingsSectionProps> = ({
                 min={0}
                 max={1}
                 step={0.05}
+                aria-label="Key background opacity"
                 value={config.keysBgOpacity}
                 onChange={(e) => onChangeConfig({ keysBgOpacity: Number(e.target.value) })}
                 className="w-full"
@@ -496,6 +488,7 @@ export const JumpHudSettingsSection: React.FC<JumpHudSettingsSectionProps> = ({
             <div className="flex items-center justify-between gap-2">
               <label className="text-[10px] text-zinc-400">Position</label>
               <select
+                aria-label="Key position"
                 value={config.keysPosition}
                 onChange={(e) =>
                   onChangeConfig({
@@ -524,6 +517,7 @@ export const JumpHudSettingsSection: React.FC<JumpHudSettingsSectionProps> = ({
                   min={-480}
                   max={480}
                   step={4}
+                  aria-label="Keys horizontal offset"
                   value={config.keysOffsetX}
                   onChange={(e) => onChangeConfig({ keysOffsetX: Number(e.target.value) })}
                   className="w-full"
@@ -539,6 +533,7 @@ export const JumpHudSettingsSection: React.FC<JumpHudSettingsSectionProps> = ({
                   min={-300}
                   max={300}
                   step={4}
+                  aria-label="Keys vertical offset"
                   value={config.keysOffsetY}
                   onChange={(e) => onChangeConfig({ keysOffsetY: Number(e.target.value) })}
                   className="w-full"
@@ -556,6 +551,7 @@ export const JumpHudSettingsSection: React.FC<JumpHudSettingsSectionProps> = ({
             <div>
               <label className="mb-1 block text-[10px] text-zinc-400">Reticle Style</label>
               <select
+                aria-label="Reticle style"
                 value={config.crosshairStyle}
                 onChange={(e) =>
                   onChangeConfig({ crosshairStyle: e.target.value as CrosshairStyle })
@@ -574,6 +570,7 @@ export const JumpHudSettingsSection: React.FC<JumpHudSettingsSectionProps> = ({
               <div className="flex items-center gap-2">
                 <input
                   type="color"
+                  aria-label="Crosshair color"
                   value={config.crosshairColor}
                   onChange={(e) => onChangeConfig({ crosshairColor: e.target.value })}
                   className="h-6 w-8 cursor-pointer rounded border border-zinc-700 bg-transparent p-0"
@@ -612,6 +609,7 @@ export const JumpHudSettingsSection: React.FC<JumpHudSettingsSectionProps> = ({
                 min={7}
                 max={35}
                 step={2}
+                aria-label="Crosshair size"
                 value={config.crosshairSize}
                 onChange={(e) => onChangeConfig({ crosshairSize: Number(e.target.value) })}
                 className="w-full"
@@ -627,6 +625,7 @@ export const JumpHudSettingsSection: React.FC<JumpHudSettingsSectionProps> = ({
                 min={1}
                 max={4}
                 step={1}
+                aria-label="Crosshair thickness"
                 value={config.crosshairThickness}
                 onChange={(e) => onChangeConfig({ crosshairThickness: Number(e.target.value) })}
                 className="w-full"
@@ -642,6 +641,7 @@ export const JumpHudSettingsSection: React.FC<JumpHudSettingsSectionProps> = ({
                 min={0}
                 max={10}
                 step={1}
+                aria-label="Crosshair gap"
                 value={config.crosshairGap}
                 onChange={(e) => onChangeConfig({ crosshairGap: Number(e.target.value) })}
                 className="w-full"

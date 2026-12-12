@@ -20,6 +20,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { DroneV3Settings } from './DroneV3Settings';
+import { DroneV4Controls } from './DroneV4Controls';
 import type { ViewerSettings } from '../modes/DualPovRenderer';
 import { CameraKeyframe } from '../engine/CameraPath';
 import { DronePlanMetrics, DronePreset, DroneVersion } from '../engine/DroneCamera';
@@ -530,6 +531,7 @@ interface GhostBadgesOverlayProps {
   povSlot: number;
   sharedCameraMode: SharedCameraMode;
   chaseSlot: number;
+  dronePartner: number;
   pointerLocked: boolean;
   freeCamSpeed: number;
   trailsActive: boolean;
@@ -591,6 +593,7 @@ export const GhostBadgesOverlay: React.FC<GhostBadgesOverlayProps> = ({
   povSlot,
   sharedCameraMode,
   chaseSlot,
+  dronePartner,
   pointerLocked,
   freeCamSpeed,
   trailsActive,
@@ -1107,6 +1110,7 @@ export const GhostBadgesOverlay: React.FC<GhostBadgesOverlayProps> = ({
                               'v3',
                               'Drone v3: Wall buffer, player distance zones and tunable shot angle',
                             ],
+                            ['v4', 'v4', 'Drone v4 · Follow a player or the race leader, with optional two-runner framing'],
                           ] as [DroneVersion, string, string][]
                         ).map(([ver, label, tip]) => (
                           <button
@@ -1128,6 +1132,12 @@ export const GhostBadgesOverlay: React.FC<GhostBadgesOverlayProps> = ({
                       </div>
                     </div>
 
+                    {droneVersion === 'v4' && (
+                      <DroneV4Controls settings={settings} onChange={onSettings}
+                        runner={followed?.meta.playerName} partner={slotMetas[dronePartner]?.playerName}
+                        solo={activeSlots.filter(s => s.meta.zoneType === followed?.meta.zoneType &&
+                          s.meta.zoneIndex === followed?.meta.zoneIndex).length < 2} />
+                    )}
                     {droneMetrics && droneStatus !== 'planning' && (
                       <div className="flex flex-wrap items-center gap-1 font-mono text-[9px]">
                         <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-emerald-300">

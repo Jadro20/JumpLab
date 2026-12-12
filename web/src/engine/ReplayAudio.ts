@@ -1,5 +1,7 @@
 import { createEmptySample, PROJ_KIND_PIPE, PROJ_KIND_ROCKET, PROJ_KIND_STICKY, RunTrack, WEAPON_ORIGINAL } from './RunTrack';
 
+export const DEFAULT_MASTER_VOLUME = 0.05;
+
 export const AUDIO_FIELDS = [
   ['launch', 'Launch volume'], ['blast', 'Blast volume'], ['ghost', 'Other runners'],
   ['tails', 'Sample tails'], ['distance', 'Distance falloff'], ['width', 'Stereo width'],

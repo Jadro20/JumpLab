@@ -4,7 +4,26 @@ import { createServer } from 'vite';
 const vite = await createServer({ configFile: false, optimizeDeps: { noDiscovery: true, include: [] },
   server: { middlewareMode: true, hmr: false, watch: null, ws: false } });
 try {
-  const { replayCues, nextCue, cueSample, DEFAULT_AUDIO, readAudioMix } = await vite.ssrLoadModule('/src/engine/ReplayAudio.ts');
+  const { replayCues, nextCue, cueSample, DEFAULT_AUDIO, DEFAULT_MASTER_VOLUME, readAudioMix } = await vite.ssrLoadModule('/src/engine/ReplayAudio.ts');
+  const { SoundEngine } = await vite.ssrLoadModule('/src/engine/SoundEngine.ts');
+  const { loadSavedViewerSettings, saveViewerSettings } = await vite.ssrLoadModule('/src/engine/Storage.ts');
+  assert.equal(DEFAULT_MASTER_VOLUME, 0.05);
+  assert.equal(new SoundEngine().volume, DEFAULT_MASTER_VOLUME);
+  let stored = null;
+  globalThis.window = { localStorage: {
+    getItem: () => stored,
+    setItem: (_, value) => { stored = value; },
+  }};
+  try {
+    assert.deepEqual(loadSavedViewerSettings(), {});
+    for (const [level, expected] of [[0, 0], [0.02, 0.02], [0.4, 0.05], [0.63, 0.63]]) {
+      stored = JSON.stringify({ soundMuted: true, soundVolume: level });
+      assert.deepEqual(loadSavedViewerSettings(), { soundMuted: true, soundVolume: expected });
+    }
+    saveViewerSettings({ soundVolume: 0.4 });
+    assert.equal(loadSavedViewerSettings().soundVolume, 0.4);
+  } finally { delete globalThis.window; }
+  console.log('Passed quiet startup, legacy defaults, mute and explicit volume preferences.');
   const { WEAPON_ORIGINAL, WEAPON_ROCKET_LAUNCHER } = await vite.ssrLoadModule('/src/engine/RunTrack.ts');
   const track = {
     projectiles: [

@@ -10,6 +10,7 @@ import {
   solveDroneTrack,
 } from './DroneCamera';
 import { crossedDoors } from './ReplayDoors';
+import { directRace, type DroneV4Settings, type RaceEntry } from './DroneRace';
 
 export type DroneWorkerRequest =
   | {
@@ -24,6 +25,7 @@ export type DroneWorkerRequest =
       mapName: string;
       trackInput: DroneTrackInput;
       config: DronePlanConfig;
+      race?: { entries: RaceEntry[]; options: DroneV4Settings };
     };
 
 export type DroneWorkerResponse =
@@ -79,11 +81,19 @@ self.onmessage = (ev: MessageEvent<DroneWorkerRequest>) => {
         return;
       }
       let collider = currentCollider;
-      const openDoors = msg.config.version === 'v3' && doorSource ? crossedDoors(doorSource,msg.trackInput) : [];
+      const source = doorSource;
+      const openDoors = (msg.config.version === 'v3' || msg.config.version === 'v4') && source
+        ? msg.race
+          ? [...new Set(msg.race.entries.flatMap(r => crossedDoors(source, r.track)))]
+          : crossedDoors(source, msg.trackInput)
+        : [];
       if (doorSource && openDoors.length) {
         collider = BspCollider.build({...doorSource, meshGroups: doorSource.meshGroups.filter(g=>g.door === undefined || !openDoors.includes(g.door))});
       }
-      const plan = solveDroneTrack(msg.trackInput, collider, msg.config);
+      const start = performance.now();
+      const race = msg.race && directRace(msg.race.entries, msg.race.options, collider);
+      const plan = solveDroneTrack(race?.input ?? msg.trackInput, collider, msg.config, race);
+      if (race) plan.metrics.solveMs = performance.now() - start;
       if (openDoors.length) plan.openDoors = openDoors;
 
       const resp: DroneWorkerResponse = {
@@ -107,6 +117,9 @@ self.onmessage = (ev: MessageEvent<DroneWorkerRequest>) => {
       if (plan.pacedTicks) transfer.push(plan.pacedTicks.buffer);
       if (plan.smoothEdges) transfer.push(plan.smoothEdges.buffer);
       if (plan.flightCuts) transfer.push(plan.flightCuts.buffer);
+      if (plan.focus) transfer.push(plan.focus.buffer);
+      if (plan.cutTimes) transfer.push(plan.cutTimes.buffer);
+      if (plan.partner) transfer.push(plan.partner.buffer);
       (self as unknown as Worker).postMessage(resp, transfer);
     }
   } catch (err) {

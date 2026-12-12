@@ -20,10 +20,12 @@ import type { DroneSection } from './DroneV3';
 import { repairDroneFlight } from './DroneFlightPath';
 import { distanceCost, DroneV3Tuning, resolveV3Tuning, V3_PLAYER_CLEARANCE, wallCost } from './DroneV3';
 import { bodyFrustumSlope, frameDronePlayer } from './DroneFraming';
+import { solveV4Aim } from './DroneAim';
+import type { RacePlan } from './DroneRace';
 import type { SyncCameraCue } from './RunAnalytics';
 
 export type DronePreset = 'cinematic' | 'tight' | 'wide';
-export type DroneVersion = 'v1' | 'v2' | 'v3';
+export type DroneVersion = 'v1' | 'v2' | 'v3' | 'v4';
 
 export interface DronePlanConfig {
   preset: DronePreset;
@@ -84,6 +86,11 @@ export interface DroneTrackData {
   flightCuts?: Uint8Array;
   smoothEdges?: Uint8Array;
   pacedTicks?: Float64Array;
+  paceSteps?: number;
+  /** V4 race plans are indexed by MasterClock.relativeTick. */
+  focus?: Int16Array;
+  partner?: Int16Array;
+  cutTimes?: Float64Array;
   metrics: DronePlanMetrics;
 }
 
@@ -181,13 +188,15 @@ export function solveDroneTrack(
   input: DroneTrackInput,
   collider: BspCollider | null,
   cfg: DronePlanConfig,
+  race?: RacePlan,
 ): DroneTrackData {
   const tStartMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const N = input.ticks.length;
   const tickRate = input.tickRate || 200 / 3;
   // V3 shares V2's prediction, replay cuts, smoothing and full-body framing.
-  const isV2 = cfg.version === 'v2' || cfg.version === 'v3';
-  const v3 = cfg.version === 'v3' ? resolveV3Tuning(cfg.preset, cfg.v3Tuning) : undefined;
+  const v4 = cfg.version === 'v4';
+  const isV2 = cfg.version === 'v2' || cfg.version === 'v3' || v4;
+  const v3 = cfg.version === 'v3' || v4 ? resolveV3Tuning(cfg.preset, cfg.v3Tuning) : undefined;
   if (v3) {
     const scale = clamp(cfg.distanceScale, 0.5, 2);
     v3.near = Math.max(V3_PLAYER_CLEARANCE + 8, v3.near * scale);
@@ -287,7 +296,7 @@ export function solveDroneTrack(
   segId[0] = 0;
 
   for (let i = 1; i < N; i++) {
-    if (isReplayCut(input, tickRate, i - 1, i)) {
+    if (race ? race.cuts[i] : isReplayCut(input, tickRate, i - 1, i)) {
       segments.push({ start: curSegStart, end: i - 1, id: curSegId });
       curSegId++;
       curSegStart = i;
@@ -1585,7 +1594,7 @@ export function solveDroneTrack(
     }
 
     if (flightCuts && collider?.nodeCount) {
-      repairDroneFlight(collider, seg.start, segX, segY, segZ, tX, tY, tZ, tSec, flightCuts, smoothEdges, v3, guide);
+      repairDroneFlight(collider, seg.start, segX, segY, segZ, tX, tY, tZ, tSec, flightCuts, smoothEdges, v3, guide, v4, race?.frames);
     }
 
     // Step 5: Compute unwrapped yaw, clamped pitch, banking roll, and dynamic speed FOV
@@ -1850,6 +1859,33 @@ export function solveDroneTrack(
     }
   }
 
+  const plan: DroneTrackData = {
+    startTick: input.ticks[0],
+    tickCount: N,
+    ticks: new Int32Array(input.ticks),
+    x: outX,
+    y: outY,
+    z: outZ,
+    yaw: outYaw,
+    pitch: outPitch,
+    roll: outRoll,
+    fov: outFov,
+    segId,
+    flightCuts,
+    smoothEdges,
+    paceSteps: v4 ? Math.max(4, Math.min(24, Math.ceil(480 / sps))) : undefined,
+    cutTimes: race?.cutTimes,
+    metrics: {
+      openPct: 0, losPct: 0, inFovPct: 0, outOfFovCount: 0, maxOcclusionSec: 0, maxAngularVelDeg: 0,
+      p99AngularVelDeg: 0, wallclimbTicks: totalWallclimbTicks, segmentCount: segments.length, solveMs: 0,
+    },
+  };
+  if (isV2) plan.pacedTicks = planFlightTiming(plan, tickRate, race);
+  const measured = v4 ? solveV4Aim(plan, input, collider, race, tick => {
+    evaluateDroneTrack(plan, tick, framingPose);
+    return framingPose;
+  }) : plan;
+
   // Quantitative quality metrics using REAL time deltas `tSec[i] - tSec[i-1]`
   // Evaluate the same body box and projection used for V2 framing.
   let checked = 0;
@@ -1871,8 +1907,8 @@ export function solveDroneTrack(
       openCount++;
       losCount++;
     } else {
-      if (collider.classifyPoint(outX[i], outY[i], outZ[i]) === POINT_OPEN) openCount++;
-      if (collider.hasLineOfSight(outX[i], outY[i], outZ[i], tX[i], tY[i], tZ[i], TRI_BLOCK_LOS)) {
+      if (collider.classifyPoint(measured.x[i], measured.y[i], measured.z[i]) === POINT_OPEN) openCount++;
+      if (collider.hasLineOfSight(measured.x[i], measured.y[i], measured.z[i], tX[i], tY[i], tZ[i], TRI_BLOCK_LOS)) {
         losCount++;
         curOcclSec = 0;
       } else {
@@ -1882,8 +1918,8 @@ export function solveDroneTrack(
     }
 
     const halfHeight = (headY[i] + 2 - input.originZ[i]) / 2;
-    const slope = bodyFrustumSlope(tX[i] - outX[i], input.originZ[i] + halfHeight - outY[i],
-      tZ[i] - outZ[i], halfHeight, outYaw[i], outPitch[i], outRoll[i], 16 / 9);
+    const slope = bodyFrustumSlope(tX[i] - measured.x[i], input.originZ[i] + halfHeight - measured.y[i],
+      tZ[i] - measured.z[i], halfHeight, outYaw[i], outPitch[i], outRoll[i], 16 / 9);
     if (slope <= 0.75 * Math.tan(outFov[i] * DEG2RAD / 2)) {
       inFovCount++;
     } else {
@@ -1906,62 +1942,72 @@ export function solveDroneTrack(
 
   const solveMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - tStartMs;
 
-  const plan: DroneTrackData = {
-    startTick: input.ticks[0],
-    tickCount: N,
-    ticks: new Int32Array(input.ticks),
-    x: outX,
-    y: outY,
-    z: outZ,
-    yaw: outYaw,
-    pitch: outPitch,
-    roll: outRoll,
-    fov: outFov,
-    segId,
-    flightCuts,
-    smoothEdges,
-    metrics: {
-      openPct: checked > 0 ? (openCount / checked) * 100 : 100,
-      losPct: checked > 0 ? (losCount / checked) * 100 : 100,
-      inFovPct: checked > 0 ? (inFovCount / checked) * 100 : 100,
-      outOfFovCount,
-      maxOcclusionSec: maxOcclSec,
-      maxAngularVelDeg: maxAng,
-      p99AngularVelDeg: p99Ang,
-      wallclimbTicks: totalWallclimbTicks,
-      segmentCount: segments.length,
-      solveMs,
-    },
+  plan.metrics = {
+    openPct: checked > 0 ? (openCount / checked) * 100 : 100,
+    losPct: checked > 0 ? (losCount / checked) * 100 : 100,
+    inFovPct: checked > 0 ? (inFovCount / checked) * 100 : 100,
+    outOfFovCount,
+    maxOcclusionSec: maxOcclSec,
+    maxAngularVelDeg: maxAng,
+    p99AngularVelDeg: p99Ang,
+    wallclimbTicks: totalWallclimbTicks,
+    segmentCount: segments.length,
+    solveMs,
   };
-  if (isV2) plan.pacedTicks = planFlightTiming(plan, tickRate);
-  plan.metrics.solveMs = performance.now() - tStartMs;
   return plan;
 }
 
 // Parameterize the checked flight by distance. Easing individual knots still lets a
 // cluster of close knots nearly stop the drone while the player carries on.
 const PACE_SUBSTEPS = 4;
-function planFlightTiming(plan: DroneTrackData, rate: number): Float64Array {
-  const count = (plan.tickCount - 1) * PACE_SUBSTEPS + 1;
+function planFlightTiming(plan: DroneTrackData, rate: number, race?: RacePlan): Float64Array {
+  const steps = plan.paceSteps ?? PACE_SUBSTEPS;
+  const count = (plan.tickCount - 1) * steps + 1;
   const time = new Float64Array(count), distance = new Float64Array(count);
   const paced = new Float64Array(count);
+  const paceWeight = race && new Float32Array(count).fill(1);
   const pose = createDronePose();
   let first = 0;
   for (let end = 0; end < plan.tickCount; end++) {
     if (end + 1 < plan.tickCount && plan.segId[end] === plan.segId[end + 1] && !plan.flightCuts?.[end + 1]) continue;
-    const lo = first * PACE_SUBSTEPS, hi = end * PACE_SUBSTEPS;
+    const lo = first * steps, hi = end * steps;
     let x = 0, y = 0, z = 0;
     for (let k = lo; k <= hi; k++) {
-      const i = Math.floor(k / PACE_SUBSTEPS);
-      time[k] = plan.ticks[i] + (plan.ticks[Math.min(i+1,end)] - plan.ticks[i]) * (k % PACE_SUBSTEPS) / PACE_SUBSTEPS;
+      const i = Math.floor(k / steps);
+      time[k] = plan.ticks[i] + (plan.ticks[Math.min(i+1,end)] - plan.ticks[i]) * (k % steps) / steps;
       evaluateDroneTrack(plan, time[k], pose);
       if (k > lo) distance[k] = distance[k-1] + Math.hypot(pose.x-x, pose.y-y, pose.z-z) + 0.001*(time[k]-time[k-1]);
       x = pose.x; y = pose.y; z = pose.z;
     }
+    // The flight has already been checked against moving runners at its recorded
+    // times. Limit how far the timing filter can displace it in tight traffic.
+    // Ease the change in filter strength on both sides to avoid a speed step.
+    if (race && paceWeight) {
+      for (let i = first; i <= end; i++) {
+        const r = race.input;
+        const separation = (x: number, y: number, z: number) =>
+          Math.hypot(plan.x[i] - x, plan.y[i] - y, plan.z[i] - z);
+        let gap = separation(r.originX[i], r.originZ[i] + (r.flags[i] & FLAG_DUCKING ? 32 : 44), -r.originY[i]);
+        for (const other of race.frames[i].others) gap = Math.min(gap, separation(...other.to));
+        paceWeight[i * steps] = 0.45 + 0.55 * smoothstep(92, 130, gap);
+      }
+      for (let k = lo + 1; k <= hi; k++) {
+        paceWeight[k] = Math.min(paceWeight[k], paceWeight[k - 1] + (time[k] - time[k - 1]) / (0.32 * rate));
+      }
+      for (let k = hi - 1; k >= lo; k--) {
+        paceWeight[k] = Math.min(paceWeight[k], paceWeight[k + 1] + (time[k + 1] - time[k]) / (0.32 * rate));
+      }
+      for (const dir of [1, -1]) {
+        for (let k = dir > 0 ? lo + 1 : hi - 1; k >= lo && k <= hi; k += dir) {
+          const mix = Math.exp(-Math.abs(time[k] - time[k - dir]) / (0.06 * rate));
+          paceWeight[k] += mix * (paceWeight[k - dir] - paceWeight[k]);
+        }
+      }
+    }
     let cursor = lo;
     for (let k = lo; k <= hi; k++) {
       // Symmetric triangular time kernel. Shrink it at cuts to preserve both endpoints.
-      const radius = Math.min(0.24 * rate, time[k]-time[lo], time[hi]-time[k]);
+      const radius = Math.min(0.24 * rate * (paceWeight?.[k] ?? 1), time[k]-time[lo], time[hi]-time[k]);
       let sum = 0, weight = 0;
       let j = k;
       while (j > lo && time[k]-time[j-1] < radius) j--;
@@ -2029,10 +2075,13 @@ export function evaluateDroneTrack(
     else hi = mid;
   }
 
+  const aimLo = lo;
+  const aimAlpha = (demoTick - ticks[lo]) / (ticks[hi] - ticks[lo]);
+  const steps = plan.paceSteps ?? PACE_SUBSTEPS;
   if (plan.pacedTicks && plan.segId[lo] === plan.segId[hi] && !plan.flightCuts?.[hi]) {
-    const u = PACE_SUBSTEPS * (demoTick - ticks[lo]) / (ticks[hi] - ticks[lo]);
-    const sub = Math.min(PACE_SUBSTEPS-1, Math.floor(u));
-    const k = PACE_SUBSTEPS * lo + sub;
+    const u = steps * (demoTick - ticks[lo]) / (ticks[hi] - ticks[lo]);
+    const sub = Math.min(steps-1, Math.floor(u));
+    const k = steps * lo + sub;
     demoTick = plan.pacedTicks[k] + (u-sub)*(plan.pacedTicks[k+1]-plan.pacedTicks[k]);
     while (lo > 0 && demoTick < ticks[lo]) lo--;
     while (lo+2 < N && demoTick > ticks[lo+1]) lo++;
@@ -2044,7 +2093,7 @@ export function evaluateDroneTrack(
   const alpha = span > 0 ? clamp((demoTick - ticks[i1]) / span, 0, 1) : 0;
 
   if (plan.segId[i1] !== plan.segId[i2] || plan.flightCuts?.[i2]) {
-    const pick = alpha < 0.5 ? i1 : i2;
+    const pick = (plan.cutTimes ? demoTick < plan.cutTimes[i2] : alpha < 0.5) ? i1 : i2;
     out.valid = true;
     out.x = plan.x[pick];
     out.y = plan.y[pick];
@@ -2081,10 +2130,12 @@ export function evaluateDroneTrack(
     out.y = catmullRom1D(plan.y[i0], plan.y[i1], plan.y[i2], plan.y[i3], alpha);
     out.z = catmullRom1D(plan.z[i0], plan.z[i1], plan.z[i2], plan.z[i3], alpha);
   }
-  out.yaw = plan.yaw[i1] + (plan.yaw[i2] - plan.yaw[i1]) * alpha;
-  out.pitch = plan.pitch[i1] + (plan.pitch[i2] - plan.pitch[i1]) * alpha;
-  out.roll = plan.roll[i1] + (plan.roll[i2] - plan.roll[i1]) * alpha;
-  out.fov = plan.fov[i1] + (plan.fov[i2] - plan.fov[i1]) * alpha;
+  const a = plan.paceSteps ? aimLo : i1, b = a + 1;
+  const u = plan.paceSteps ? aimAlpha : alpha;
+  out.yaw = plan.yaw[a] + (plan.yaw[b] - plan.yaw[a]) * u;
+  out.pitch = plan.pitch[a] + (plan.pitch[b] - plan.pitch[a]) * u;
+  out.roll = plan.roll[a] + (plan.roll[b] - plan.roll[a]) * u;
+  out.fov = plan.fov[a] + (plan.fov[b] - plan.fov[a]) * u;
 }
 
 /**

@@ -52,6 +52,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: ['Shift+R'], description: 'Replay from pinned Strat Start (T₀)' },
       { keys: ['K'], description: 'Add Free-Cam spline keyframe at current tick' },
       { keys: ['B'], description: 'Open / close Jump & Camera Bookmarks' },
+      { keys: ['/'], description: 'Search settings (↑ / ↓ to choose, Enter to open)' },
       { keys: ['?'], description: 'Open / close Keyboard Shortcuts' },
       { keys: ['Esc'], description: 'Close active panel / modal or exit Free-Cam lock' },
     ],

@@ -1,4 +1,4 @@
-import { AudioMix, cueSample, DEFAULT_AUDIO, ReplayCue, SAMPLE_KEYS, SampleKey } from './ReplayAudio';
+import { AudioMix, cueSample, DEFAULT_AUDIO, DEFAULT_MASTER_VOLUME, ReplayCue, SAMPLE_KEYS, SampleKey } from './ReplayAudio';
 
 export interface OfflineSoundEvent {
   timeSec: number;
@@ -60,7 +60,7 @@ export class SoundEngine {
   private voices: Voice[] = [];
   private capture: OfflineSoundEvent[] | null = null;
   private captureTime = 0;
-  private level = 0.4;
+  private level = DEFAULT_MASTER_VOLUME;
   private silent = false;
   useTf2Sounds = true;
   mix: AudioMix = DEFAULT_AUDIO;

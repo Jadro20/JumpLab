@@ -1,5 +1,6 @@
 import { BspCollider, createClosestPointHit, POINT_OPEN, TRI_COLLIDE } from './BspCollider';
 import type { DroneRouteGuide } from './DroneRouteGuide';
+import { crowdClearance, type RaceFrame } from './DroneRace';
 import { distanceCost, DroneV3Tuning, V3_PLAYER_CLEARANCE, wallCost } from './DroneV3';
 
 type Point = [number, number, number];
@@ -15,7 +16,8 @@ const mix = (a: Point, b: Point, t: number): Point =>
 
 /** Find a connected route through one replay segment, including a continuous hold when sight is lost. */
 export function planContinuousFlight(collider: BspCollider, start: number, x: Float32Array, y: Float32Array,
-  z: Float32Array, tx: Float32Array, ty: Float32Array, tz: Float32Array, time: Float32Array, base: DroneV3Tuning, guide?: DroneRouteGuide) {
+  z: Float32Array, tx: Float32Array, ty: Float32Array, tz: Float32Array, time: Float32Array, base: DroneV3Tuning,
+  guide?: DroneRouteGuide, race?: RaceFrame[], v4 = false) {
   const count = x.length;
   const runners: Point[] = new Array(count);
   const travel = new Float64Array(count);
@@ -123,13 +125,39 @@ export function planContinuousFlight(collider: BspCollider, start: number, x: Fl
         if (candidates.length) break;
       }
     }
+    const frame = race?.[start + i];
+    if (frame?.handoff) {
+      // Include common vantage points outside both individual follow orbits.
+      const center = mix(r, frame.handoff, 0.5);
+      const radius = Math.max(220, distance(r, frame.handoff) * 0.85);
+      for (let k = 0; k < 12; k++) {
+        const az = k * Math.PI / 6;
+        for (const height of [-0.35, 0.25, 0.8]) {
+          buffered([center[0] + radius * Math.cos(az), center[1] + radius * height, center[2] + radius * Math.sin(az)]);
+        }
+      }
+    }
     const options: State[] = [];
+    const partner = frame?.handoff ?? frame?.partner;
     for (const p of candidates) {
       const visible = collider.hasLineOfSight(...p, ...r);
       if (!parents && !visible && collider.classifyPoint(...p) !== POINT_OPEN) continue;
       const gap = clearance(p, tuning.wallBuffer);
-      const cost = distance(p, desired) ** 2 * 0.003 + distanceCost(distance(p, r), tuning)
+      let cost = distance(p, desired) ** 2 * 0.003 + distanceCost(distance(p, r), tuning)
         + wallCost(gap, tuning) + (visible ? 0 : 24000);
+      if (partner) {
+        // Prefer a clear shot of both runners with room for their bodies at the edges.
+        const d = distance(p, partner), span = distance(r, partner);
+        if (frame?.handoff) {
+          const target = distance(p, r);
+          const cosine = (target * target + d * d - span * span) / Math.max(1, 2 * target * d);
+          cost += 30000 * Math.max(0, 0.6 - cosine) ** 2 + 0.5 * Math.max(0, 158 - Math.min(target, d)) ** 2;
+        }
+        cost += (collider.hasLineOfSight(...p, ...partner) ? 0 : 3500)
+          + 0.12 * Math.max(0, span + 100 - d - distance(p, r)) ** 2
+          + 0.04 * Math.max(0, 130 - d) ** 2;
+      }
+      if (frame && !parents && crowdClearance(frame, p, p) < V3_PLAYER_CLEARANCE) cost += 1e7;
       let best = Infinity, parent = -1, velocity: Point = [0, 0, 0];
       if (parents) for (let k = 0;k < parents.length;k++) {
         const prev = parents[k], length = distance(prev.pos, p);
@@ -141,8 +169,13 @@ export function planContinuousFlight(collider: BspCollider, start: number, x: Fl
         const approach = Math.hypot(ax + t * vx, ay + t * vy, az + t * vz);
         const edge = 0.00016 * tuning.paceWeight * (length / dt - routeSpeed) ** 2 + 0.00009 * (length / dt) ** 2 + 0.0012 * distance(v, prev.velocity) ** 2
           + (approach < V3_PLAYER_CLEARANCE ? 1e7 : 0)
+          + (v4 ? 160 * Math.max(0, 98 - approach) ** 2 : 0)
           + (confined ? 6 : 500) * Math.max(0, V3_PLAYER_CLEARANCE + 24 - approach) ** 2;
-        const estimate = prev.cost + dt * (cost + edge);
+        let estimate = prev.cost + dt * (cost + edge);
+        if (frame?.others.length && estimate < best) {
+          const gap = crowdClearance(frame, prev.pos, p);
+          estimate += dt * ((gap < V3_PLAYER_CLEARANCE ? 1e7 : 0) + 160 * Math.max(0, 98 - gap) ** 2);
+        }
         if (estimate >= best || !flyable(prev.pos, p, length)) continue;
         const mid = mix(prev.pos,p,0.5);
         const midGap = clearance(mid, tuning.wallBuffer);

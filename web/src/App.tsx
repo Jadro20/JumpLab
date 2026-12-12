@@ -1,30 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  AlertTriangle,
-  BarChart3,
-  Bookmark,
-  Box,
-  Circle,
-  Columns2,
-  EyeOff,
-  FolderOpen,
-  Ghost,
-  Globe,
-  HelpCircle,
-  Layers,
-  Loader2,
-  RotateCcw,
-  Route,
-  Rows2,
-  Settings,
-  Square,
-  Sun,
-  User,
-  Video,
-  Volume2,
-  VolumeX,
-  X,
-} from 'lucide-react';
+import { AlertTriangle, EyeOff, Loader2, RotateCcw, X } from 'lucide-react';
 import { ClipRecorder } from './engine/ClipRecorder';
 import { StudioExportResult } from './engine/StudioExporter';
 import { MAX_RUN_SLOTS } from './engine/MasterClock';
@@ -39,17 +14,14 @@ import {
 } from './engine/Storage';
 import {
   AnalyticsSnapshot,
-  DualLayout,
   DualPovRenderer,
   HudFrameSnapshot,
   SlotModelOverride,
   StratSplitEntry,
   ViewerSettings,
-  ViewMode,
 } from './modes/DualPovRenderer';
 import { SyncCameraCue } from './engine/RunAnalytics';
 import { SLOT_CSS_HEX } from './render/GhostPlayer';
-import { TrailWindowMode } from './render/TrajectoryRibbon';
 import {
   fetchRunTrack,
   prepareMap,
@@ -67,20 +39,24 @@ import {
 import { formatRunTime, HudDragBox, JumpCrosshairOverlay, JumpHud } from './ui/JumpHud';
 import { SpeedoHeighto } from './ui/SpeedoHeighto';
 import { RecapModal } from './ui/RecapModal';
-import { RunLoaderModal } from './ui/RunLoaderModal';
+import { RunLoaderModal, type LoaderTab } from './ui/RunLoaderModal';
+import { ReplayToolbar } from './ui/ReplayToolbar';
+import { RunLibrary } from './ui/RunLibrary';
+import type { SettingsPage } from './ui/SettingsNavigator';
 import {
   ApplyRosterResult,
   FailedTempusRecord,
   RosterSelectionItem,
 } from './ui/TempusBrowser';
-import { DEFAULT_AUDIO } from './engine/ReplayAudio';
+import { DEFAULT_AUDIO, DEFAULT_MASTER_VOLUME } from './engine/ReplayAudio';
 import { DEFAULT_JUMP_HUD_CONFIG, getHudAnchorStyle } from './engine/JumpHudConfig';
+import { DEFAULT_DRONE_V4 } from './engine/DroneRace';
 import { AudioSettings } from './ui/AudioSettings';
 import { SettingsModal } from './ui/SettingsModal';
 import { ShortcutsModal } from './ui/ShortcutsModal';
 import { TransportDeck } from './ui/TransportDeck';
 
-const DEFAULT_VIEWER_SETTINGS: ViewerSettings = {
+export const DEFAULT_VIEWER_SETTINGS: ViewerSettings = {
   viewMode: 'dual-pov',
   layout: 'side-by-side',
   aspect: 'fill',
@@ -98,7 +74,7 @@ const DEFAULT_VIEWER_SETTINGS: ViewerSettings = {
   lightingExposure: 1.0,
   lightingAmbientLift: 0.08,
   soundMuted: false,
-  soundVolume: 0.4,
+  soundVolume: DEFAULT_MASTER_VOLUME,
   audioMix: DEFAULT_AUDIO,
   useTf2Sounds: true,
   ghostModelStyle: 'tf2',
@@ -152,6 +128,9 @@ const DEFAULT_VIEWER_SETTINGS: ViewerSettings = {
   nametagScale: 1.0,
   nametagCompact: false,
   showTimelineHeatmap: true,
+  showHighlights: true,
+  previewScale: 1,
+  savedGraphics: undefined,
   showShotCadenceHud: true,
   showSpeedoHeighto: true,
   showInputKeys: true,
@@ -162,6 +141,7 @@ const DEFAULT_VIEWER_SETTINGS: ViewerSettings = {
   sharedCameraMode: 'drone',
   chaseSlot: 0,
   droneVersion: 'v3',
+  droneV4: { ...DEFAULT_DRONE_V4 },
   droneV3Overrides: {},
   droneSections: {},
   showDroneV3Path: false,
@@ -177,6 +157,7 @@ export const App: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<DualPovRenderer | null>(null);
   const recorderRef = useRef<ClipRecorder>(new ClipRecorder());
+  const savingClip = useRef(false);
   const loopRecordRef = useRef<{
     active: boolean;
     mode: 'loop' | 'manual';
@@ -201,8 +182,11 @@ export const App: React.FC = () => {
   }));
 
   const [bookmarks, setBookmarks] = useState<JumpBookmark[]>(() => loadBookmarks());
-  const [loaderOpen, setLoaderOpen] = useState(false);
+  const [loader, setLoader] = useState<{tab?: LoaderTab; demo?: File; search?: string} | null>(null);
+  const loaderOpen = loader !== null;
+  const [settingsPage, setSettingsPage] = useState<SettingsPage>('view');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsRequest, setSettingsRequest] = useState<{focusSearch: boolean}>();
   const [settingsDockLeft, setSettingsDockLeft] = useState(false);
   const [hudDragMode, setHudDragMode] = useState(false);
   const [syncLabOpen, setSyncLabOpen] = useState(false);
@@ -235,31 +219,34 @@ export const App: React.FC = () => {
     }
   }, [loaderOpen, recapOpen, bookmarksOpen, exportOpen, shortcutsOpen]);
 
-  // Dismiss Audio Mixer on Escape
+  useEffect(() => {
+    if (!settingsOpen || !['speedo','keys','crosshair'].includes(settingsPage)) setHudDragMode(false);
+  }, [settingsOpen, settingsPage]);
+
   useEffect(() => {
     if (!audioMixerOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setAudioMixerOpen(false);
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
+    const dismiss = (event: KeyboardEvent) => { if (event.key === 'Escape') setAudioMixerOpen(false); };
+    document.addEventListener('keydown', dismiss);
+    return () => document.removeEventListener('keydown', dismiss);
   }, [audioMixerOpen]);
 
-  const toggleAudioMixer = useCallback(() => {
-    setAudioMixerOpen((prev) => {
-      const next = !prev;
-      if (next) setSettingsOpen(false);
-      return next;
-    });
-  }, []);
+  function toggleAudioMixer() {
+    setSettingsOpen(false);
+    setAudioMixerOpen(open => !open);
+  }
 
-  const toggleSettingsDrawer = useCallback(() => {
-    setSettingsOpen((prev) => {
-      const next = !prev;
-      if (next) setAudioMixerOpen(false);
-      return next;
-    });
-  }, []);
+  function showSettings(page: SettingsPage) {
+    setAudioMixerOpen(false);
+    setSettingsRequest({focusSearch: false});
+    setSettingsPage(page);
+    setSettingsOpen(true);
+  }
+
+  function toggleSettingsDrawer() {
+    setAudioMixerOpen(false);
+    setSettingsRequest(undefined);
+    setSettingsOpen(open => !open);
+  }
 
   // Keep engine synced with Sync Lab interactive mode, selected runner, and dimming
   const syncLabActive = syncLabOpen && (hud?.activeSlotCount ?? 0) >= 2;
@@ -374,7 +361,8 @@ export const App: React.FC = () => {
       cur.viewMode === 'pov-ghost'
         ? { povSlot: slotIdx }
         : cur.viewMode === 'shared-world' && cur.sharedCameraMode !== 'freecam'
-          ? { chaseSlot: slotIdx }
+          ? { chaseSlot: slotIdx, ...(cur.sharedCameraMode === 'drone' && cur.droneVersion === 'v4'
+              ? { droneV4: { ...cur.droneV4, mode: 'player' } } : {}) }
           : {};
     if (cur.viewMode === 'shared-world' && cur.sharedCameraMode === 'freecam') {
       engine.teleportFreeCamToSlot(slotIdx);
@@ -514,6 +502,30 @@ export const App: React.FC = () => {
     }));
   }, []);
 
+  const displayTracks = useCallback(async (tracks: RunTrack[], mapName: string) => {
+    const engine = rendererRef.current;
+    if (!engine) return;
+    engine.replaceRunTracks(tracks);
+    syncSlotsFromEngine();
+    if (mapName) await ensureMapLoaded(mapName);
+    engine.clock.resetToRunStart();
+    engine.emitHudNow();
+  }, [ensureMapLoaded, syncSlotsFromEngine]);
+
+  const compareCachedPair = useCallback(async (a: RunMetadata, b: RunMetadata) => {
+    if (a.mapName !== b.mapName) return;
+    setToastError(null);
+    setBusyStatus({ message: 'Loading both tracks…', percent: 90 });
+    try {
+      const tracks = await Promise.all([fetchRunTrack(a.runId), fetchRunTrack(b.runId)]);
+      await displayTracks(tracks, a.mapName);
+    } catch (err) {
+      setToastError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyStatus(null);
+    }
+  }, [displayTracks]);
+
   const loadRunIntoSlotIndex = useCallback(
     async (slotIndex: number, meta: RunMetadata) => {
       const engine = rendererRef.current;
@@ -537,16 +549,9 @@ export const App: React.FC = () => {
         existingTracks.push(track);
       }
 
-      engine.replaceRunTracks(existingTracks);
-      syncSlotsFromEngine();
-
-      if (meta.mapName) {
-        await ensureMapLoaded(meta.mapName);
-      }
-      engine.clock.resetToRunStart();
-      engine.emitHudNow();
+      await displayTracks(existingTracks, meta.mapName);
     },
-    [ensureMapLoaded, syncSlotsFromEngine],
+    [displayTracks],
   );
 
   const [failedTempusRecords, setFailedTempusRecords] = useState<
@@ -778,6 +783,8 @@ export const App: React.FC = () => {
   }, [showInfoToast]);
 
   const stopRecordingClip = useCallback(async () => {
+    if (savingClip.current || !loopRecordRef.current.active) return;
+    savingClip.current = true;
     const engine = rendererRef.current;
     const state = loopRecordRef.current;
     state.active = false;
@@ -791,12 +798,20 @@ export const App: React.FC = () => {
       engine.emitHudNow();
     }
 
-    const savedName = await recorderRef.current.stopAndDownload();
-    engine?.setLiveResolutionOverride(null, null);
-    if (savedName) {
-      showInfoToast(`Saved clip: ${savedName}`);
+    try {
+      const savedName = await recorderRef.current.stopAndDownload();
+      if (savedName) showInfoToast(`Saved clip: ${savedName}`);
+      else setToastError('No video was recorded. Try a longer clip, a lower frame rate or Studio Render.');
+    } catch (error) {
+      setToastError(error instanceof Error ? error.message : 'Live capture failed.');
+      recorderRef.current.dispose();
+    } finally {
+      savingClip.current = false;
+      engine?.setLiveResolutionOverride(null, null);
     }
   }, [showInfoToast]);
+
+  const refreshClock = useCallback(() => rendererRef.current?.emitHudNow(), []);
 
   const handleStartLiveRecord = useCallback(
     (cfg: LiveRecordLaunchConfig) => {
@@ -809,19 +824,21 @@ export const App: React.FC = () => {
       const engine = rendererRef.current;
       if (!canvas || !engine) return;
 
+      const { relativeTick, playing, reverse, loopEnabled } = engine.clock;
       try {
         if (cfg.resolution === '1440p') {
           engine.setLiveResolutionOverride(2560, 1440);
         } else if (cfg.resolution === '1080p') {
           engine.setLiveResolutionOverride(1920, 1080);
         } else {
-          engine.setLiveResolutionOverride(null, null);
+          // Keep the encoder input stable and even-sized, including fractional preview scales.
+          engine.setLiveResolutionOverride(canvas.width, canvas.height);
         }
 
         const mapLabel = engine.getLoadedMapName() ?? 'clip';
         const resTag = cfg.resolution === 'viewport' ? '' : `-${cfg.resolution}`;
         const audioTrack = engine.getRecordingAudioTrack();
-        const { loopA, loopB, loopEnabled } = engine.clock;
+        const { loopA, loopB } = engine.clock;
         const hasLoop = loopA !== null && loopB !== null && Math.abs(loopB - loopA) > 5;
 
         const recOpts = {
@@ -829,6 +846,9 @@ export const App: React.FC = () => {
           bitrateMbps: cfg.bitrateMbps,
           codec: cfg.codec,
           includeWatermark: cfg.includeWatermark,
+          onFailure: () => {
+            if (loopRecordRef.current.active) void stopRecordingClip();
+          },
         };
 
         if (hasLoop) {
@@ -868,20 +888,29 @@ export const App: React.FC = () => {
         setIsRecording(true);
         setRecordingSec(0);
       } catch (err) {
+        recorderRef.current.dispose();
+        loopRecordRef.current.active = false;
+        engine.clock.seekRelativeTick(relativeTick);
+        Object.assign(engine.clock, { playing, reverse, loopEnabled });
         engine.setLiveResolutionOverride(null, null);
-        setToastError(err instanceof Error ? err.message : String(err));
+        engine.emitHudNow();
+        throw err;
       }
     },
     [stopRecordingClip],
   );
 
   const handleExportButtonClick = useCallback(() => {
+    if (savingClip.current) {
+      showInfoToast('Finishing the previous clip…');
+      return;
+    }
     if (loopRecordRef.current.active) {
       stopRecordingClip().catch(() => {});
       return;
     }
     setExportOpen(true);
-  }, [stopRecordingClip]);
+  }, [stopRecordingClip, showInfoToast]);
 
   const handleStudioExportComplete = useCallback(
     (result: StudioExportResult) => {
@@ -1042,11 +1071,23 @@ export const App: React.FC = () => {
   // Keyboard transport shortcuts (disabled for Space while flying pointer-locked Free-Cam!)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      if (e.key === 'Escape') {
+        if (recapOpen) setRecapOpen(false);
+        if (bookmarksOpen) setBookmarksOpen(false);
+        return;
+      }
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
         return;
       }
+      if (loaderOpen || exportOpen || recapOpen || bookmarksOpen || shortcutsOpen) {
+        if (bookmarksOpen && e.key.toLowerCase() === 'b') setBookmarksOpen(false);
+        if (shortcutsOpen && e.key === '?') setShortcutsOpen(false);
+        return;
+      }
+      if (e.key === ' ' && target?.closest('.settings-panel, .view-menu, .run-library, summary')) return;
       const engine = rendererRef.current;
       if (!engine) return;
 
@@ -1055,6 +1096,13 @@ export const App: React.FC = () => {
         engine.getSettings().viewMode === 'shared-world';
 
       switch (e.key) {
+        case '/':
+          if (isFlyingLocked || e.ctrlKey || e.metaKey || e.altKey) return;
+          e.preventDefault();
+          setAudioMixerOpen(false);
+          setSettingsOpen(true);
+          setSettingsRequest({focusSearch: true});
+          break;
         case ' ':
           if (isFlyingLocked) return; // Space flies UP in pointer-locked Free-Cam
           e.preventDefault();
@@ -1232,7 +1280,8 @@ export const App: React.FC = () => {
             cur.viewMode === 'shared-world' &&
             (cur.sharedCameraMode === 'chase' || cur.sharedCameraMode === 'drone')
           ) {
-            updateViewerSettings({ chaseSlot: idx });
+            updateViewerSettings({ chaseSlot: idx, ...(cur.sharedCameraMode === 'drone' && cur.droneVersion === 'v4'
+              ? { droneV4: { ...cur.droneV4, mode: 'player' } } : {}) });
           } else {
             // In POV + Ghost OR Free-Cam, pressing 1-9 enters that runner's First-Person POV
             updateViewerSettings({ viewMode: 'pov-ghost', povSlot: idx });
@@ -1244,6 +1293,7 @@ export const App: React.FC = () => {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    loaderOpen, exportOpen, recapOpen, bookmarksOpen, shortcutsOpen,
     updateViewerSettings,
     handleAddCameraKeyframe,
     handleSyncHereAction,
@@ -1253,6 +1303,7 @@ export const App: React.FC = () => {
 
   const handleDrop = async (e: React.DragEvent) => {
     e.preventDefault();
+    if (busyStatus || exportOpen || recapOpen || bookmarksOpen || shortcutsOpen) return;
     const file = e.dataTransfer.files?.[0];
     if (!file) return;
     const lower = file.name.toLowerCase();
@@ -1267,7 +1318,7 @@ export const App: React.FC = () => {
         setBusyStatus(null);
       }
     } else if (lower.endsWith('.dem')) {
-      setLoaderOpen(true);
+      setLoader({tab:'local', demo:file});
     }
   };
 
@@ -1328,6 +1379,9 @@ export const App: React.FC = () => {
 
   const settingsDrawerNode = (
     <SettingsModal
+      page={settingsPage}
+      request={settingsRequest}
+      onPage={setSettingsPage}
       onServerConfigSaved={() => rendererRef.current?.getSoundEngine().refreshSamples()}
       previewAudio={previewAudio}
       open={settingsOpen}
@@ -1364,782 +1418,352 @@ export const App: React.FC = () => {
       onDragOver={(e) => e.preventDefault()}
       onDrop={handleDrop}
     >
-      {/* Top Toolbar: strictly single-row at 1280x720 and 1920x1080 with zero wrapping or clipping */}
-      <header className="relative z-30 flex h-11 shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-zinc-800 bg-zinc-950 px-2.5 text-xs">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <div className="flex shrink-0 items-center gap-1.5 font-bold tracking-tight text-zinc-100">
-            <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded bg-amber-500 text-[11px] font-black text-zinc-950">
-              JL
-            </span>
-            <span className="hidden whitespace-nowrap 2xl:inline">JumpLab</span>
+      <ReplayToolbar settings={viewerSettings} change={updateViewerSettings} openSettings={showSettings}
+        settingsOpen={settingsOpen} toggleSettings={toggleSettingsDrawer}
+        onLoad={() => setLoader({})} onRecap={() => setRecapOpen(true)}
+        onBookmarks={() => setBookmarksOpen(true)} bookmarks={bookmarks.length}
+        onShortcuts={() => setShortcutsOpen(prev => !prev)} shortcutsOpen={shortcutsOpen}
+        onMixer={toggleAudioMixer} mixerOpen={audioMixerOpen}
+        onExport={handleExportButtonClick} recording={isRecording} recordingSec={recordingSec}
+        hasRuns={hasRuns} mapName={hud?.mapName} fps={hud?.fps}
+        hideHud={hideHud} toggleHud={() => setHideHud(prev => !prev)}
+      />
+
+      {/* Size the WebGL parent, crosshairs and both HUD layers together when docking. */}
+      <div className="viewer-stage relative flex min-h-0 flex-1 overflow-hidden" data-recording={isRecording}>
+        {settingsOpen && (
+          <div className="stage-dock" data-side={settingsDockLeft ? 'left' : 'right'}>
+            {settingsDrawerNode}
           </div>
+        )}
+        <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-zinc-950">
+          <canvas ref={canvasRef} className="block h-full w-full" />
 
-          <button
-            type="button"
-            onClick={() => setLoaderOpen(true)}
-            className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-amber-500 px-2.5 py-1 font-semibold text-zinc-950 hover:bg-amber-400"
-          >
-            <FolderOpen className="h-3.5 w-3.5 shrink-0" />
-            Load Runs
-          </button>
-
-          {/* Primary 3-Mode Switcher */}
-          <div className="flex shrink-0 items-center rounded-md border border-zinc-800 bg-zinc-900 p-0.5">
-            {(
-              [
-                ['dual-pov', Columns2, 'Dual POV'],
-                ['pov-ghost', Ghost, 'POV + Ghost'],
-                ['shared-world', Globe, 'Shared Race'],
-              ] as [ViewMode, React.FC<{ className?: string }>, string][]
-            ).map(([mode, Icon, label]) => (
-              <button
-                key={mode}
-                type="button"
-                onClick={() => updateViewerSettings({ viewMode: mode })}
-                className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 py-1 text-[11px] font-semibold transition ${
-                  viewerSettings.viewMode === mode
-                    ? 'bg-zinc-700 text-amber-400'
-                    : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5 shrink-0" />
-                <span className="hidden sm:inline">{label}</span>
-              </button>
-            ))}
-          </div>
-
-          {hud?.mapName && (
-            <span
-              title={hud.mapName}
-              className="hidden max-w-[180px] shrink-0 truncate rounded border border-zinc-800 bg-zinc-900 px-2 py-0.5 font-mono text-[11px] text-zinc-300 2xl:inline-block"
+          {webglContextLost && (
+            <div
+              role="alert"
+              className="absolute inset-x-0 top-3 z-40 flex justify-center px-4 pointer-events-none"
             >
-              {hud.mapName}
-            </span>
-          )}
-        </div>
-
-        {/* Right Controls */}
-        <div className="flex shrink-0 items-center gap-1">
-          {/* Dual POV Layout sub-controls */}
-          {viewerSettings.viewMode === 'dual-pov' && (
-            <>
-              <div className="flex shrink-0 items-center rounded-md border border-zinc-800 bg-zinc-900 p-0.5">
-                {(
-                  [
-                    ['side-by-side', Columns2, 'Side-by-Side Dual POV'],
-                    ['stacked', Rows2, 'Stacked Dual POV'],
-                    ['single-a', Square, 'Single POV (Run A)'],
-                  ] as [DualLayout, React.FC<{ className?: string }>, string][]
-                ).map(([mode, Icon, label]) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    title={label}
-                    aria-label={label}
-                    onClick={() => updateViewerSettings({ layout: mode })}
-                    className={`rounded p-1 transition ${
-                      viewerSettings.layout === mode
-                        ? 'bg-zinc-700 text-amber-400'
-                        : 'text-zinc-400 hover:text-zinc-200'
-                    }`}
-                  >
-                    <Icon className="h-3.5 w-3.5" />
-                  </button>
-                ))}
+              <div className="pointer-events-auto flex max-w-md items-center gap-3 rounded-xl border border-amber-500/45 bg-zinc-950/95 px-4 py-3 text-xs text-zinc-100 shadow-2xl backdrop-blur-md">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+                <div className="min-w-0 flex-1">
+                  <div className="font-semibold text-amber-200">WebGL GPU context lost</div>
+                  <div className="text-[11px] text-zinc-400">
+                    Waiting for browser GPU recovery… or reload to restore the 3D viewport.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => window.location.reload()}
+                  className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md bg-amber-500 px-2.5 py-1.5 text-[11px] font-bold text-zinc-950 hover:bg-amber-400"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  Reload
+                </button>
               </div>
+            </div>
+          )}
 
-              <button
-                type="button"
-                title="Show Opponent Ghost inside Dual POV panes"
-                aria-label="Toggle Opponent Ghosts"
-                onClick={() =>
-                  updateViewerSettings({ showGhostInDual: !viewerSettings.showGhostInDual })
-                }
-                className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border p-1.5 text-[11px] font-medium transition 2xl:px-2 2xl:py-1 ${
-                  viewerSettings.showGhostInDual
-                    ? 'border-sky-500/50 bg-sky-500/20 text-sky-300'
-                    : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                <Ghost className="h-3.5 w-3.5 shrink-0" />
-                <span className="hidden 2xl:inline">Ghosts</span>
-              </button>
+          {/* Layer 1 (z-10): Canvas-aligned Crosshairs / Split Divider & Clamped 3D Ghost Nametags */}
+          {hud && hasRuns && !hideHud && (
+            <>
+              <JumpCrosshairOverlay
+                viewMode={viewerSettings.viewMode}
+                layout={viewerSettings.layout}
+                povSlot={viewerSettings.povSlot}
+                slotMetas={slotMetas}
+                states={hud.states}
+                jumpHud={viewerSettings.jumpHud}
+              />
+              {viewerSettings.viewMode === 'pov-ghost' &&
+                viewerSettings.showSpeedoHeighto &&
+                (viewerSettings.jumpHud.speedoPosition === 'default' ||
+                  viewerSettings.jumpHud.speedoPosition === 'below-crosshair' ||
+                  viewerSettings.jumpHud.speedoPosition === 'above-crosshair') &&
+                (() => {
+                  let activeIdx = viewerSettings.povSlot;
+                  if (!slotMetas[activeIdx]) {
+                    const found = slotMetas.findIndex((m) => m !== null);
+                    activeIdx = found >= 0 ? found : 0;
+                  }
+                  const activeTelemetry = hud.telemetry[activeIdx];
+                  if (!activeTelemetry?.valid) return null;
+                  const jh = viewerSettings.jumpHud;
+                  const anchor = jh.speedoPosition === 'default' ? 'below-crosshair' : jh.speedoPosition;
+                  return (
+                    <div className="pointer-events-none absolute inset-0 z-20">
+                      <HudDragBox
+                        dragMode={hudDragMode}
+                        label="Speedo"
+                        offsetX={jh.speedoOffsetX}
+                        offsetY={jh.speedoOffsetY}
+                        onDragOffset={(nx, ny) =>
+                          updateViewerSettings({
+                            jumpHud: {
+                              ...jh,
+                              speedoPosition: anchor,
+                              speedoOffsetX: nx,
+                              speedoOffsetY: ny,
+                            },
+                          })
+                        }
+                        className="absolute z-20"
+                        style={getHudAnchorStyle(anchor, jh.speedoOffsetX, jh.speedoOffsetY, jh.speedoScale)}
+                      >
+                        <SpeedoHeighto speedo={activeTelemetry.speedo} variant="pov" config={jh} />
+                      </HudDragBox>
+                    </div>
+                  );
+                })()}
+              <GhostBadges3DLayer
+                renderer={rendererRef.current}
+                showNametags={viewerSettings.showNametags}
+                nametagScale={viewerSettings.nametagScale}
+                nametagCompact={viewerSettings.nametagCompact}
+                syncLabActive={syncLabActive}
+                selectedSyncSlot={selectedSyncSlot}
+                onSelectSyncSlot={(slotIdx) => {
+                  setSelectedSyncSlot(slotIdx);
+                  const name = slotMetas[slotIdx]?.playerName ?? `Slot ${slotIdx + 1}`;
+                  setToastInfo(`Sync Lab selected #${slotIdx + 1} ${name} — drag slider or tap [ / ] to align`);
+                }}
+              />
             </>
           )}
 
-          <button
-            type="button"
-            title={
-              viewerSettings.ghostChamsMode === 'standard'
-                ? 'All Runners = Standard TF2 Models (click to switch others to Ghosts)'
-                : viewerSettings.refStandardModel && viewerSettings.ghostChamsMode === 'normal'
-                  ? 'REF = Standard TF2, Others = Ghosts (click to render all runners as Standard TF2)'
-                  : 'Ghost/Chams Shading (click to switch all runners to Standard TF2 Models)'
-            }
-            onClick={() =>
-              updateViewerSettings({
-                ghostModelStyle: 'tf2',
-                ghostChamsMode:
-                  viewerSettings.ghostChamsMode === 'standard' ? 'normal' : 'standard',
-              })
-            }
-            className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2 py-1 text-[11px] font-medium transition ${
-              viewerSettings.ghostChamsMode === 'standard'
-                ? 'border-emerald-500/50 bg-emerald-500/20 text-emerald-300'
-                : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            <User className="h-3.5 w-3.5 shrink-0" />
-            {viewerSettings.ghostChamsMode === 'standard' ? (
-              <>
-                <span className="2xl:hidden">TF2</span>
-                <span className="hidden 2xl:inline">TF2 Models</span>
-              </>
-            ) : (
-              <span>Chams</span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            title="Cycle player movement trail: 10s rolling → Full run → Off"
-            onClick={() => {
-              const order: TrailWindowMode[] = ['10s', 'full', 'none'];
-              const next = order[(order.indexOf(viewerSettings.trailMode) + 1) % order.length];
-              updateViewerSettings({ trailMode: next });
-            }}
-            className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2 py-1 text-[11px] font-medium transition ${
-              viewerSettings.trailMode !== 'none'
-                ? 'border-emerald-500/50 bg-emerald-500/20 text-emerald-300'
-                : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            <Route className="h-3.5 w-3.5 shrink-0" />
-            <span>Trails: {viewerSettings.trailMode === 'none' ? 'Off' : viewerSettings.trailMode}</span>
-          </button>
-
-          <button
-            type="button"
-            title="Cycle shot tracers and impact marks"
-            className="shrink-0 whitespace-nowrap rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] font-medium text-zinc-200 hover:border-zinc-500"
-            onClick={() => {
-              const modes: TrailWindowMode[] = ['10s', 'full', 'none'];
-              updateViewerSettings({
-                tracerMode: modes[(modes.indexOf(viewerSettings.tracerMode) + 1) % 3],
-              });
-            }}
-          >
-            Tracers: {viewerSettings.tracerMode === 'none' ? 'Off' : viewerSettings.tracerMode}
-          </button>
-
-          <button
-            type="button"
-            disabled={!hasRuns}
-            title="Open Run Recap & Time-Loss Analysis"
-            aria-label="Run Recap"
-            onClick={() => setRecapOpen(true)}
-            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-zinc-800 bg-zinc-900 p-1.5 text-[11px] font-medium text-zinc-300 hover:border-amber-500/50 hover:text-amber-300 disabled:opacity-40 2xl:px-2 2xl:py-1"
-          >
-            <BarChart3 className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden 2xl:inline">Recap</span>
-          </button>
-
-          <button
-            type="button"
-            title="Toggle Fullbright Lighting (mat_fullbright)"
-            aria-label="Toggle Fullbright"
-            onClick={() =>
-              updateViewerSettings({ fullbright: !viewerSettings.fullbright })
-            }
-            className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border p-1.5 text-[11px] font-medium transition 2xl:px-2 2xl:py-1 ${
-              viewerSettings.fullbright
-                ? 'border-amber-500/50 bg-amber-500/20 text-amber-300'
-                : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            <Sun className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden 2xl:inline">Fullbright</span>
-          </button>
-
-          <button
-            type="button"
-            title="Toggle Trigger Wireframes (Cyan = Teleport, Green = Trigger)"
-            aria-label="Toggle Triggers"
-            onClick={() =>
-              updateViewerSettings({ showTriggers: !viewerSettings.showTriggers })
-            }
-            className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border p-1.5 text-[11px] font-medium transition 2xl:px-2 2xl:py-1 ${
-              viewerSettings.showTriggers
-                ? 'border-sky-500/50 bg-sky-500/20 text-sky-300'
-                : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            <Layers className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden 2xl:inline">Triggers</span>
-          </button>
-
-          <button
-            type="button"
-            title="Toggle Playerclip Brush Wireframes (Pink = toolsplayerclip)"
-            aria-label="Toggle Playerclips"
-            onClick={() =>
-              updateViewerSettings({ showPlayerclips: !viewerSettings.showPlayerclips })
-            }
-            className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border p-1.5 text-[11px] font-medium transition 2xl:px-2 2xl:py-1 ${
-              viewerSettings.showPlayerclips
-                ? 'border-pink-500/50 bg-pink-500/20 text-pink-300'
-                : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            <Box className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden 2xl:inline">Clips</span>
-          </button>
-
-          <button
-            type="button"
-            title={
-              viewerSettings.soundMuted
-                ? 'Unmute Weapon & Detonation Sounds (M)'
-                : 'Mute Weapon & Detonation Sounds (M)'
-            }
-            aria-label={viewerSettings.soundMuted ? 'Unmute audio' : 'Mute audio'}
-            onClick={() =>
-              updateViewerSettings({ soundMuted: !viewerSettings.soundMuted })
-            }
-            className={`shrink-0 rounded-md border p-1.5 transition ${
-              !viewerSettings.soundMuted
-                ? 'border-zinc-700 bg-zinc-900 text-zinc-200 hover:bg-zinc-800'
-                : 'border-zinc-800 bg-zinc-900 text-zinc-500 hover:text-zinc-300'
-            }`}
-          >
-            {viewerSettings.soundMuted ? (
-              <VolumeX className="h-3.5 w-3.5" />
-            ) : (
-              <Volume2 className="h-3.5 w-3.5" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            aria-label="Audio mixer"
-            aria-expanded={audioMixerOpen}
-            aria-controls="audio-mixer"
-            onClick={toggleAudioMixer}
-            className={`shrink-0 whitespace-nowrap rounded-md border px-2 py-1 text-[11px] font-medium transition ${
-              audioMixerOpen
-                ? 'border-amber-400 bg-amber-500/20 text-amber-200'
-                : 'border-zinc-700 bg-zinc-900 text-zinc-200 hover:border-amber-400'
-            }`}
-          >
-            Mix ▾
-          </button>
-
-          {hud && (
-            <span className="hidden shrink-0 whitespace-nowrap font-mono text-[11px] text-zinc-500 tabular-nums xl:inline-block">
-              {hud.fps} FPS
-            </span>
-          )}
-
-          <button
-            type="button"
-            disabled={!hasRuns && !isRecording}
-            title={
-              isRecording
-                ? 'Stop recording & download clip'
-                : 'Export / Render Studio (1080p / 1440p / 4K YouTube export or Quick Live Record)'
-            }
-            aria-label={isRecording ? 'Stop recording' : 'Export video'}
-            onClick={handleExportButtonClick}
-            className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border text-[11px] font-medium transition disabled:opacity-40 ${
-              isRecording
-                ? 'border-rose-500 bg-rose-500/25 px-2 py-1 text-rose-200 animate-pulse'
-                : 'border-zinc-800 bg-zinc-900 p-1.5 text-zinc-300 hover:border-amber-500/50 hover:text-amber-300 2xl:px-2 2xl:py-1'
-            }`}
-          >
-            {isRecording ? (
-              <>
-                <Circle className="h-3 w-3 shrink-0 fill-rose-500 text-rose-500" />
-                <span className="font-mono tabular-nums">
-                  REC {formatRunTime(recordingSec).slice(0, 4)}
-                </span>
-              </>
-            ) : (
-              <>
-                <Video className="h-3.5 w-3.5 shrink-0" />
-                <span className="hidden 2xl:inline">Export</span>
-              </>
-            )}
-          </button>
-
-          <button
-            type="button"
-            title="Jump & Camera Bookmarks (B)"
-            aria-label="Bookmarks"
-            onClick={() => setBookmarksOpen(true)}
-            className="relative shrink-0 rounded-md border border-zinc-800 bg-zinc-900 p-1.5 text-zinc-300 hover:border-amber-500/50 hover:text-amber-300"
-          >
-            <Bookmark className="h-3.5 w-3.5" />
-            {bookmarks.length > 0 && (
-              <span className="absolute -right-1 -top-1 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-bold text-zinc-950">
-                {bookmarks.length}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            title="Keyboard Shortcuts (?)"
-            aria-label="Keyboard shortcuts"
-            aria-expanded={shortcutsOpen}
-            onClick={() => setShortcutsOpen((prev) => !prev)}
-            className={`shrink-0 whitespace-nowrap rounded-md border p-1.5 transition ${
-              shortcutsOpen
-                ? 'border-amber-500/60 bg-amber-500/20 text-amber-300'
-                : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-amber-500/50 hover:text-amber-300'
-            }`}
-          >
-            <HelpCircle className="h-3.5 w-3.5" />
-          </button>
-
-          <button
-            type="button"
-            title="Settings"
-            aria-label="Settings"
-            aria-expanded={settingsOpen}
-            onClick={toggleSettingsDrawer}
-            className={`shrink-0 rounded-md border p-1.5 transition ${
-              settingsOpen
-                ? 'border-cyan-400/70 bg-cyan-500/20 text-cyan-200'
-                : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
-            }`}
-          >
-            <Settings className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      </header>
-
-      {/* Main Single-Canvas WebGL2 Viewport + Non-Overlapping Safe-Area Overlay Stage */}
-      <main className="relative min-h-0 flex-1 overflow-hidden bg-zinc-950">
-        <canvas ref={canvasRef} className="block h-full w-full" />
-
-        {webglContextLost && (
-          <div
-            role="alert"
-            className="absolute inset-x-0 top-3 z-40 flex justify-center px-4 pointer-events-none"
-          >
-            <div className="pointer-events-auto flex max-w-md items-center gap-3 rounded-xl border border-amber-500/45 bg-zinc-950/95 px-4 py-3 text-xs text-zinc-100 shadow-2xl backdrop-blur-md">
-              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
-              <div className="min-w-0 flex-1">
-                <div className="font-semibold text-amber-200">WebGL GPU context lost</div>
-                <div className="text-[11px] text-zinc-400">
-                  Waiting for browser GPU recovery… or reload to restore the 3D viewport.
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => window.location.reload()}
-                className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md bg-amber-500 px-2.5 py-1.5 text-[11px] font-bold text-zinc-950 hover:bg-amber-400"
-              >
-                <RotateCcw className="h-3 w-3" />
-                Reload
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Layer 1 (z-10): Canvas-aligned Crosshairs / Split Divider & Clamped 3D Ghost Nametags */}
-        {hud && hasRuns && !hideHud && (
-          <>
-            <JumpCrosshairOverlay
-              viewMode={viewerSettings.viewMode}
-              layout={viewerSettings.layout}
-              povSlot={viewerSettings.povSlot}
-              slotMetas={slotMetas}
-              states={hud.states}
-              jumpHud={viewerSettings.jumpHud}
-            />
-            {viewerSettings.viewMode === 'pov-ghost' &&
-              viewerSettings.showSpeedoHeighto &&
-              (viewerSettings.jumpHud.speedoPosition === 'default' ||
-                viewerSettings.jumpHud.speedoPosition === 'below-crosshair' ||
-                viewerSettings.jumpHud.speedoPosition === 'above-crosshair') &&
-              (() => {
-                let activeIdx = viewerSettings.povSlot;
-                if (!slotMetas[activeIdx]) {
-                  const found = slotMetas.findIndex((m) => m !== null);
-                  activeIdx = found >= 0 ? found : 0;
-                }
-                const activeTelemetry = hud.telemetry[activeIdx];
-                if (!activeTelemetry?.valid) return null;
-                const jh = viewerSettings.jumpHud;
-                const anchor = jh.speedoPosition === 'default' ? 'below-crosshair' : jh.speedoPosition;
-                return (
-                  <div className="pointer-events-none absolute inset-0 z-20">
-                    <HudDragBox
-                      dragMode={hudDragMode}
-                      label="Speedo"
-                      offsetX={jh.speedoOffsetX}
-                      offsetY={jh.speedoOffsetY}
-                      onDragOffset={(nx, ny) =>
-                        updateViewerSettings({
-                          jumpHud: {
-                            ...jh,
-                            speedoPosition: anchor,
-                            speedoOffsetX: nx,
-                            speedoOffsetY: ny,
-                          },
-                        })
+          {/* HUD and replay library */}
+          <div className="pointer-events-none absolute inset-0 z-20 flex min-h-0 min-w-0 overflow-hidden">
+            <div className="relative h-full min-h-0 min-w-0 flex-1 overflow-hidden">
+              {hud && hasRuns && !hideHud && viewerSettings.viewMode === 'dual-pov' && (
+                <div className="pointer-events-none flex h-full w-full flex-col overflow-hidden">
+                  {toastStackNode && (
+                    <div className="flex shrink-0 flex-col items-center gap-1 px-3 pt-2">
+                      {toastStackNode}
+                    </div>
+                  )}
+                  <div className="relative min-h-0 flex-1">
+                    <JumpHud
+                      viewMode={viewerSettings.viewMode}
+                      layout={viewerSettings.layout}
+                      povSlot={viewerSettings.povSlot}
+                      refSlot={activeRefSlot}
+                      slotMetas={slotMetas}
+                      slotColors={viewerSettings.slotColors}
+                      states={hud.states}
+                      telemetry={hud.telemetry}
+                      showSpeedoHeighto={viewerSettings.showSpeedoHeighto}
+                      showInputKeys={viewerSettings.showInputKeys}
+                      jumpHud={viewerSettings.jumpHud}
+                      relativeTick={hud.clock.relativeTick}
+                      offsets={hud.clock.offsets}
+                      tickRate={hud.clock.tickRate}
+                      onSetRefSlot={handleSetRefSlot}
+                      shotCadenceNode={
+                        hud.recentShotEvent ? (
+                          <ShotCadencePill
+                            event={hud.recentShotEvent}
+                            slotIndex={hud.recentShotSlot}
+                            slotColors={viewerSettings.slotColors}
+                          />
+                        ) : undefined
                       }
-                      className="absolute z-20"
-                      style={getHudAnchorStyle(anchor, jh.speedoOffsetX, jh.speedoOffsetY, jh.speedoScale)}
-                    >
-                      <SpeedoHeighto speedo={activeTelemetry.speedo} variant="pov" config={jh} />
-                    </HudDragBox>
+                    />
                   </div>
-                );
-              })()}
-            <GhostBadges3DLayer
-              renderer={rendererRef.current}
-              showNametags={viewerSettings.showNametags}
-              nametagScale={viewerSettings.nametagScale}
-              nametagCompact={viewerSettings.nametagCompact}
-              syncLabActive={syncLabActive}
-              selectedSyncSlot={selectedSyncSlot}
-              onSelectSyncSlot={(slotIdx) => {
-                setSelectedSyncSlot(slotIdx);
-                const name = slotMetas[slotIdx]?.playerName ?? `Slot ${slotIdx + 1}`;
-                setToastInfo(`Sync Lab selected #${slotIdx + 1} ${name} — drag slider or tap [ / ] to align`);
-              }}
-            />
-          </>
-        )}
+                </div>
+              )}
 
-        {/* Layer 2 (z-20): Deterministic Flex Safe-Area Overlay Stage (Left Drawer | Center HUD Stage | Right Drawer) */}
-        <div className="pointer-events-none absolute inset-0 z-20 flex min-h-0 min-w-0 overflow-hidden">
-          {/* Left Side Drawer Slot (Settings when docked left) */}
-          {settingsOpen && settingsDockLeft && (
-            <div className="h-full shrink-0 p-2 pr-0">{settingsDrawerNode}</div>
-          )}
-
-          {/* Center HUD Safe-Area Stage */}
-          <div className="relative h-full min-h-0 min-w-0 flex-1 overflow-hidden">
-            {hud && hasRuns && !hideHud && viewerSettings.viewMode === 'dual-pov' && (
-              <div className="pointer-events-none flex h-full w-full flex-col overflow-hidden">
-                {toastStackNode && (
-                  <div className="flex shrink-0 flex-col items-center gap-1 px-3 pt-2">
-                    {toastStackNode}
-                  </div>
-                )}
-                <div className="relative min-h-0 flex-1">
-                  <JumpHud
+              {hud &&
+                hasRuns &&
+                !hideHud &&
+                (viewerSettings.viewMode === 'pov-ghost' ||
+                  viewerSettings.viewMode === 'shared-world') && (
+                  <GhostBadgesOverlay
+                    settings={viewerSettings}
+                    onSettings={updateViewerSettings}
+                    hudDragMode={hudDragMode}
                     viewMode={viewerSettings.viewMode}
-                    layout={viewerSettings.layout}
-                    povSlot={viewerSettings.povSlot}
-                    refSlot={activeRefSlot}
                     slotMetas={slotMetas}
                     slotColors={viewerSettings.slotColors}
+                    slotModelOverrides={viewerSettings.slotModelOverrides}
+                    refSlot={activeRefSlot}
                     states={hud.states}
                     telemetry={hud.telemetry}
-                    showSpeedoHeighto={viewerSettings.showSpeedoHeighto}
-                    showInputKeys={viewerSettings.showInputKeys}
-                    jumpHud={viewerSettings.jumpHud}
+                    liveTimeGaps={hud.liveTimeGaps}
                     relativeTick={hud.clock.relativeTick}
                     offsets={hud.clock.offsets}
                     tickRate={hud.clock.tickRate}
-                    onSetRefSlot={handleSetRefSlot}
-                    shotCadenceNode={
-                      hud.recentShotEvent ? (
-                        <ShotCadencePill
-                          event={hud.recentShotEvent}
-                          slotIndex={hud.recentShotSlot}
-                          slotColors={viewerSettings.slotColors}
-                        />
-                      ) : undefined
+                    povSlot={viewerSettings.povSlot}
+                    sharedCameraMode={viewerSettings.sharedCameraMode}
+                    chaseSlot={viewerSettings.sharedCameraMode === 'drone' ? hud.droneFocus : viewerSettings.chaseSlot}
+                    dronePartner={hud.dronePartner}
+                    pointerLocked={hud.pointerLocked}
+                    freeCamSpeed={hud.freeCamSpeed}
+                    trailsActive={viewerSettings.trailMode !== 'none'}
+                    cameraKeyframes={hud.cameraKeyframes}
+                    cameraPathActive={hud.cameraPathActive}
+                    recentShotEvent={hud.recentShotEvent}
+                    recentShotSlot={hud.recentShotSlot}
+                    toastNode={toastStackNode}
+                    droneVersion={viewerSettings.droneVersion}
+                    dronePreset={viewerSettings.dronePreset}
+                    droneStatus={hud.droneStatus}
+                    droneMetrics={hud.droneMetrics}
+                    droneHasNudge={hud.droneHasNudge}
+                    rocketPovEnabled={viewerSettings.rocketPovEnabled}
+                    rocketPovFraming={viewerSettings.rocketPovFraming}
+                    onRocketPovFramingChange={(rocketPovFraming) =>
+                      updateViewerSettings({ rocketPovFraming })
                     }
+                    rocketPovDisabledCues={viewerSettings.rocketPovDisabledCues}
+                    activeSyncCues={hud.activeSyncCues}
+                    activeSyncRunId={hud.activeSyncRunId}
+                    rocketPovActive={hud.rocketPovActive}
+                    onEnterPovSlot={(idx) =>
+                      updateViewerSettings({ viewMode: 'pov-ghost', povSlot: idx })
+                    }
+                    onSelectSharedCameraMode={(mode) =>
+                      updateViewerSettings({ viewMode: 'shared-world', sharedCameraMode: mode })
+                    }
+                    onChaseSlot={(idx) =>
+                      updateViewerSettings({
+                        viewMode: 'shared-world',
+                        sharedCameraMode: 'chase',
+                        chaseSlot: idx,
+                      })
+                    }
+                    onDroneSlot={(idx) =>
+                      updateViewerSettings({
+                        viewMode: 'shared-world',
+                        sharedCameraMode: 'drone',
+                        chaseSlot: idx,
+                        ...(viewerSettings.droneVersion === 'v4' ? { droneV4: { ...viewerSettings.droneV4, mode: 'player' } } : {}),
+                      })
+                    }
+                    onTeleportToSlot={(idx) => rendererRef.current?.teleportFreeCamToSlot(idx)}
+                    onRemoveSlot={handleRemoveSlot}
+                    onSetRefSlot={handleSetRefSlot}
+                    onChangeSlotColor={handleChangeSlotColor}
+                    onChangeSlotModelOverride={(idx, ov: SlotModelOverride) => {
+                      const next = [...viewerSettings.slotModelOverrides];
+                      while (next.length < MAX_RUN_SLOTS) next.push('global');
+                      next[idx] = ov;
+                      updateViewerSettings({ slotModelOverrides: next });
+                    }}
+                    onAddCameraKeyframe={handleAddCameraKeyframe}
+                    onRemoveCameraKeyframe={(id) => rendererRef.current?.removeCameraKeyframe(id)}
+                    onJumpCameraKeyframe={(id) => rendererRef.current?.jumpToCameraKeyframe(id)}
+                    onClearCameraKeyframes={() => rendererRef.current?.clearCameraKeyframes()}
+                    onToggleCameraPath={(active) => rendererRef.current?.setCameraPathActive(active)}
+                    onChangeDroneVersion={(ver) => updateViewerSettings({ droneVersion: ver })}
+                    onChangeDronePreset={(preset) => updateViewerSettings({ dronePreset: preset })}
+                    onResetDroneNudge={() => rendererRef.current?.resetDroneNudge()}
+                    onToggleRocketPov={(enabled) =>
+                      updateViewerSettings({ rocketPovEnabled: enabled })
+                    }
+                    onToggleRocketPovCue={(cueKey) => {
+                      const cur = viewerSettings.rocketPovDisabledCues;
+                      const next = cur.includes(cueKey)
+                        ? cur.filter((k) => k !== cueKey)
+                        : [...cur, cueKey];
+                      updateViewerSettings({ rocketPovDisabledCues: next });
+                    }}
+                    onSetAllRocketPovCues={(
+                      runId: string,
+                      cues: SyncCameraCue[],
+                      enableAll: boolean,
+                    ) => {
+                      const prefix = `${runId}:`;
+                      const others = viewerSettings.rocketPovDisabledCues.filter(
+                        (k) => !k.startsWith(prefix),
+                      );
+                      const next = enableAll
+                        ? others
+                        : [...others, ...cues.map((c) => `${runId}:${c.id}`)];
+                      updateViewerSettings({ rocketPovDisabledCues: next });
+                    }}
+                    onJumpToSyncCue={(cue: SyncCameraCue) => {
+                      const eng = rendererRef.current;
+                      if (!eng) return;
+                      const droneSlot = hud.droneFocus;
+                      const off = eng.clock.offsets[droneSlot] || 0;
+                      const targetRelTick = Math.round(
+                        (cue.firstSpawnRelSec - 0.45) * eng.clock.tickRate - off,
+                      );
+                      eng.clock.seekRelativeTick(targetRelTick);
+                      eng.emitHudNow();
+                    }}
                   />
-                </div>
-              </div>
-            )}
+                )}
 
-            {hud &&
-              hasRuns &&
-              !hideHud &&
-              (viewerSettings.viewMode === 'pov-ghost' ||
-                viewerSettings.viewMode === 'shared-world') && (
-                <GhostBadgesOverlay
-                  settings={viewerSettings}
-                  onSettings={updateViewerSettings}
-                  hudDragMode={hudDragMode}
-                  viewMode={viewerSettings.viewMode}
-                  slotMetas={slotMetas}
-                  slotColors={viewerSettings.slotColors}
-                  slotModelOverrides={viewerSettings.slotModelOverrides}
-                  refSlot={activeRefSlot}
-                  states={hud.states}
-                  telemetry={hud.telemetry}
-                  liveTimeGaps={hud.liveTimeGaps}
-                  relativeTick={hud.clock.relativeTick}
-                  offsets={hud.clock.offsets}
-                  tickRate={hud.clock.tickRate}
-                  povSlot={viewerSettings.povSlot}
-                  sharedCameraMode={viewerSettings.sharedCameraMode}
-                  chaseSlot={viewerSettings.chaseSlot}
-                  pointerLocked={hud.pointerLocked}
-                  freeCamSpeed={hud.freeCamSpeed}
-                  trailsActive={viewerSettings.trailMode !== 'none'}
-                  cameraKeyframes={hud.cameraKeyframes}
-                  cameraPathActive={hud.cameraPathActive}
-                  recentShotEvent={hud.recentShotEvent}
-                  recentShotSlot={hud.recentShotSlot}
-                  toastNode={toastStackNode}
-                  droneVersion={viewerSettings.droneVersion}
-                  dronePreset={viewerSettings.dronePreset}
-                  droneStatus={hud.droneStatus}
-                  droneMetrics={hud.droneMetrics}
-                  droneHasNudge={hud.droneHasNudge}
-                  rocketPovEnabled={viewerSettings.rocketPovEnabled}
-                  rocketPovFraming={viewerSettings.rocketPovFraming}
-                  onRocketPovFramingChange={(rocketPovFraming) =>
-                    updateViewerSettings({ rocketPovFraming })
-                  }
-                  rocketPovDisabledCues={viewerSettings.rocketPovDisabledCues}
-                  activeSyncCues={hud.activeSyncCues}
-                  activeSyncRunId={hud.activeSyncRunId}
-                  rocketPovActive={hud.rocketPovActive}
-                  onEnterPovSlot={(idx) =>
-                    updateViewerSettings({ viewMode: 'pov-ghost', povSlot: idx })
-                  }
-                  onSelectSharedCameraMode={(mode) =>
-                    updateViewerSettings({ viewMode: 'shared-world', sharedCameraMode: mode })
-                  }
-                  onChaseSlot={(idx) =>
-                    updateViewerSettings({
-                      viewMode: 'shared-world',
-                      sharedCameraMode: 'chase',
-                      chaseSlot: idx,
-                    })
-                  }
-                  onDroneSlot={(idx) =>
-                    updateViewerSettings({
-                      viewMode: 'shared-world',
-                      sharedCameraMode: 'drone',
-                      chaseSlot: idx,
-                    })
-                  }
-                  onTeleportToSlot={(idx) => rendererRef.current?.teleportFreeCamToSlot(idx)}
-                  onRemoveSlot={handleRemoveSlot}
-                  onSetRefSlot={handleSetRefSlot}
-                  onChangeSlotColor={handleChangeSlotColor}
-                  onChangeSlotModelOverride={(idx, ov: SlotModelOverride) => {
-                    const next = [...viewerSettings.slotModelOverrides];
-                    while (next.length < MAX_RUN_SLOTS) next.push('global');
-                    next[idx] = ov;
-                    updateViewerSettings({ slotModelOverrides: next });
-                  }}
-                  onAddCameraKeyframe={handleAddCameraKeyframe}
-                  onRemoveCameraKeyframe={(id) => rendererRef.current?.removeCameraKeyframe(id)}
-                  onJumpCameraKeyframe={(id) => rendererRef.current?.jumpToCameraKeyframe(id)}
-                  onClearCameraKeyframes={() => rendererRef.current?.clearCameraKeyframes()}
-                  onToggleCameraPath={(active) => rendererRef.current?.setCameraPathActive(active)}
-                  onChangeDroneVersion={(ver) => updateViewerSettings({ droneVersion: ver })}
-                  onChangeDronePreset={(preset) => updateViewerSettings({ dronePreset: preset })}
-                  onResetDroneNudge={() => rendererRef.current?.resetDroneNudge()}
-                  onToggleRocketPov={(enabled) =>
-                    updateViewerSettings({ rocketPovEnabled: enabled })
-                  }
-                  onToggleRocketPovCue={(cueKey) => {
-                    const cur = viewerSettings.rocketPovDisabledCues;
-                    const next = cur.includes(cueKey)
-                      ? cur.filter((k) => k !== cueKey)
-                      : [...cur, cueKey];
-                    updateViewerSettings({ rocketPovDisabledCues: next });
-                  }}
-                  onSetAllRocketPovCues={(
-                    runId: string,
-                    cues: SyncCameraCue[],
-                    enableAll: boolean,
-                  ) => {
-                    const prefix = `${runId}:`;
-                    const others = viewerSettings.rocketPovDisabledCues.filter(
-                      (k) => !k.startsWith(prefix),
-                    );
-                    const next = enableAll
-                      ? others
-                      : [...others, ...cues.map((c) => `${runId}:${c.id}`)];
-                    updateViewerSettings({ rocketPovDisabledCues: next });
-                  }}
-                  onJumpToSyncCue={(cue: SyncCameraCue) => {
-                    const eng = rendererRef.current;
-                    if (!eng) return;
-                    const droneSlot = viewerSettings.chaseSlot;
-                    const off = eng.clock.offsets[droneSlot] || 0;
-                    const targetRelTick = Math.round(
-                      (cue.firstSpawnRelSec - 0.45) * eng.clock.tickRate - off,
-                    );
-                    eng.clock.seekRelativeTick(targetRelTick);
-                    eng.emitHudNow();
-                  }}
-                />
+              {/* Minimal restore pill when Cinema / Clean HUD mode (Key H) is active */}
+              {hud && hasRuns && hideHud && (
+                <div className="pointer-events-none flex h-full w-full flex-col justify-end gap-2 p-3">
+                  {toastStackNode && (
+                    <div className="flex flex-col items-center gap-1.5">{toastStackNode}</div>
+                  )}
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => setHideHud(false)}
+                      className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-zinc-800/80 bg-zinc-950/60 px-2.5 py-1 text-[10px] font-medium text-zinc-400 opacity-50 transition hover:opacity-100 hover:text-zinc-100"
+                    >
+                      <EyeOff className="h-3 w-3" /> HUD Hidden (Press H)
+                    </button>
+                  </div>
+                </div>
               )}
 
-            {/* Minimal restore pill when Cinema / Clean HUD mode (Key H) is active */}
-            {hud && hasRuns && hideHud && (
-              <div className="pointer-events-none flex h-full w-full flex-col justify-end gap-2 p-3">
-                {toastStackNode && (
-                  <div className="flex flex-col items-center gap-1.5">{toastStackNode}</div>
-                )}
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    onClick={() => setHideHud(false)}
-                    className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-zinc-800/80 bg-zinc-950/60 px-2.5 py-1 text-[10px] font-medium text-zinc-400 opacity-50 transition hover:opacity-100 hover:text-zinc-100"
-                  >
-                    <EyeOff className="h-3 w-3" /> HUD Hidden (Press H)
-                  </button>
-                </div>
-              </div>
-            )}
+              {!hasRuns && <>
+                {!hud?.mapName && <RunLibrary onLoad={(tab, search) => setLoader({tab,search})}
+                  onCompare={compareCachedPair} mode={viewerSettings.viewMode}
+                  onMode={viewMode => updateViewerSettings({viewMode})}
+                  onPlay={handleLoadCachedRun} busy={Boolean(busyStatus)} refresh={settingsOpen || loaderOpen}/>}
+                {hasToast && <div className="absolute inset-x-0 bottom-5 z-20 flex flex-col items-center gap-2 px-4">
+                  {toastStackNode}
+                </div>}
+              </>}
+            </div>
 
-            {/* Empty State Welcome Overlay & Toasts when no runs loaded */}
-            {!hasRuns && (
-              <div className="pointer-events-none flex h-full w-full flex-col items-center justify-between p-4">
-                <div className="flex flex-col items-center gap-1.5">
-                  {toastError && (
-                    <div
-                      data-hud-panel="toast-error"
-                      className="pointer-events-auto flex max-w-lg items-center gap-3 rounded-lg border border-rose-500/40 bg-rose-950/95 px-3.5 py-2 text-xs text-rose-200 shadow-lg"
-                    >
-                      <span>{toastError}</span>
-                      <button
-                        type="button"
-                        onClick={() => setToastError(null)}
-                        className="shrink-0 text-rose-300 hover:text-white"
-                      >
-                        ✕
-                      </button>
-                    </div>
-                  )}
-                  {toastInfo && (
-                    <div
-                      data-hud-panel="toast-info"
-                      className="flex max-w-lg items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-950/95 px-3.5 py-1.5 text-xs text-emerald-200 shadow-lg"
-                    >
-                      <span>{toastInfo}</span>
-                    </div>
-                  )}
-                </div>
-
-                {!busyStatus ? (
-                  <div className="pointer-events-auto max-w-md rounded-xl border border-zinc-800/90 bg-zinc-950/90 p-6 text-center shadow-2xl backdrop-blur-md">
-                    <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-xl border border-amber-500/30 bg-amber-500/15 text-amber-400">
-                      <Ghost className="h-6 w-6" />
-                    </div>
-                    <h1 className="text-base font-bold text-zinc-100">
-                      Zero-Drift Local 3D Jump Comparison
-                    </h1>
-                    <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
-                      Browse Tempus2 leaderboards, compare yourself against WR in <b>Dual POV</b>,
-                      ride with an in-world <b>Fresnel Ghost</b>, or fly around in{' '}
-                      <b>Shared Race</b> with up to {MAX_RUN_SLOTS} runs at once.
-                    </p>
-                    <div className="mt-4 flex justify-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setLoaderOpen(true)}
-                        className="rounded-md bg-amber-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-amber-400"
-                      >
-                        Open Tempus Browser
-                      </button>
-                      <button
-                        type="button"
-                        onClick={toggleSettingsDrawer}
-                        className="rounded-md border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-800"
-                      >
-                        Settings
-                      </button>
-                    </div>
-                    <div className="mt-4 text-[11px] text-zinc-500">
-                      Shortcuts: <kbd className="rounded bg-zinc-800 px-1">Space</kbd> Play ·{' '}
-                      <kbd className="rounded bg-zinc-800 px-1">,</kbd>/
-                      <kbd className="rounded bg-zinc-800 px-1">.</kbd> ±1 Tick ·{' '}
-                      <kbd className="rounded bg-zinc-800 px-1">S</kbd> Sync Here ·{' '}
-                      <kbd className="rounded bg-zinc-800 px-1">M</kbd> Mute ·{' '}
-                      <kbd className="rounded bg-zinc-800 px-1">R</kbd> Reset
-                    </div>
-                  </div>
-                ) : (
-                  <div />
-                )}
-
-                <div className="flex flex-col items-center">
-                  {busyStatus && (
-                    <div
-                      data-hud-panel="toast-busy"
-                      className="w-96 max-w-[90vw] rounded-lg border border-amber-500/40 bg-zinc-950/95 p-3 shadow-xl backdrop-blur"
-                    >
-                      <div className="flex items-center gap-2 text-xs text-amber-200">
-                        <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
-                        <span className="truncate">{busyStatus.message}</span>
-                      </div>
-                      {typeof busyStatus.percent === 'number' && (
-                        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
-                          <div
-                            className="h-full bg-amber-500 transition-all duration-150"
-                            style={{ width: `${Math.min(100, Math.max(2, busyStatus.percent))}%` }}
-                          />
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
           </div>
-
-          {/* Right Side Drawer Slot: Audio Mixer OR Right-Docked Settings Drawer (strictly non-overlapping!) */}
-          {audioMixerOpen && (
-            <div className="flex h-full shrink-0 items-start p-2 pl-0">
-              <div
-                id="audio-mixer"
-                role="dialog"
-                aria-label="Audio mixer"
-                data-hud-panel="audio-mixer"
-                className="pointer-events-auto flex max-h-full w-[min(324px,90vw)] flex-col overflow-hidden rounded-xl border border-zinc-700 bg-zinc-950/96 shadow-2xl backdrop-blur-md"
-              >
-                <div className="flex shrink-0 items-center justify-between border-b border-zinc-800 px-3.5 py-2.5">
-                  <h2 className="text-xs font-semibold text-amber-300">Audio mixer</h2>
-                  <button
-                    type="button"
-                    aria-label="Close audio mixer"
-                    onClick={() => setAudioMixerOpen(false)}
-                    className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-                <div className="min-h-0 flex-1 overflow-y-auto p-3">
-                  <AudioSettings
-                    settings={viewerSettings}
-                    onChange={updateViewerSettings}
-                    preview={previewAudio}
-                  />
-                </div>
+        </main>
+        {audioMixerOpen && (
+          <div className="stage-dock" data-side="right">
+            <div
+              id="audio-mixer"
+              role="dialog"
+              aria-label="Audio mixer"
+              data-hud-panel="audio-mixer"
+              className="pointer-events-auto flex max-h-full w-[min(324px,90vw)] flex-col overflow-hidden rounded-xl border border-zinc-700 bg-zinc-950/96 shadow-2xl backdrop-blur-md"
+            >
+              <div className="flex shrink-0 items-center justify-between border-b border-zinc-800 px-3.5 py-2.5">
+                <h2 className="text-xs font-semibold text-amber-300">Audio mixer</h2>
+                <button
+                  type="button"
+                  aria-label="Close audio mixer"
+                  onClick={() => setAudioMixerOpen(false)}
+                  className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <div className="min-h-0 flex-1 overflow-y-auto p-3">
+                <AudioSettings
+                  settings={viewerSettings}
+                  onChange={updateViewerSettings}
+                  preview={previewAudio}
+                />
               </div>
             </div>
-          )}
-
-          {settingsOpen && !settingsDockLeft && (
-            <div className="h-full shrink-0 p-2 pl-0">{settingsDrawerNode}</div>
-          )}
-        </div>
-      </main>
+          </div>
+        )}
+      </div>
 
       {/* Bottom Transport & Sync Control Deck */}
-      {rendererRef.current && hud && (
+      {hasRuns && rendererRef.current && hud && (
         <TransportDeck
           clock={rendererRef.current.clock}
           snap={hud.clock}
-          onClockMutated={() => rendererRef.current?.emitHudNow()}
+          onClockMutated={refreshClock}
           hasRuns={hasRuns}
           activeSlotCount={hud.activeSlotCount}
           refSlot={activeRefSlot}
@@ -2147,6 +1771,10 @@ export const App: React.FC = () => {
           cameraKeyframes={hud.cameraKeyframes}
           stats={analytics.stats}
           primaryComparison={primaryComparison}
+          comparisons={analytics.comparisons}
+          raceTimeline={hud.raceTimeline}
+          renderer={rendererRef.current}
+          showHighlights={viewerSettings.showHighlights}
           checkpointSplits={analytics.checkpointSplits}
           showHeatmap={viewerSettings.showTimelineHeatmap}
           onSyncHere={handleSyncHereAction}
@@ -2181,14 +1809,15 @@ export const App: React.FC = () => {
           onClearStratSplits={() => setStratSplits(null)}
         />
       )}
-      {(!rendererRef.current || !hud) && (
-        <div className="h-[74px] border-t border-zinc-800 bg-zinc-950" />
-      )}
 
-      {/* Modals (z-50; SettingsModal is docked inside <main> above so it never overlaps Top Bar, Transport Deck, or HUDs) */}
+
+      {/* Modals (z-50; SettingsModal is docked beside <main> above so it never overlaps Top Bar, Transport Deck, or HUDs) */}
       <RunLoaderModal
         open={loaderOpen}
-        onClose={() => setLoaderOpen(false)}
+        initialTab={loader?.tab}
+        initialSearch={loader?.search}
+        droppedDemo={loader?.demo}
+        onClose={() => setLoader(null)}
         currentMapName={hud?.mapName}
         loadedMetas={slotMetas}
         failedTempusRecords={failedTempusRecords}

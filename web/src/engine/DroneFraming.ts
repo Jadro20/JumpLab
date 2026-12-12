@@ -1,4 +1,5 @@
 import type { DronePose } from './DroneCamera';
+import type { SampledPlayerState } from './RunTrack';
 
 const RAD = Math.PI / 180;
 const BODY_HALF_WIDTH = 16;
@@ -31,6 +32,16 @@ export function bodyFrustumSlope(
   return slope;
 }
 const SIGNS = [-1, 1];
+
+/** Cover a fractional-tick or viewport-aspect discrepancy without pulling the lens
+ * off the leader. A diverging runner beyond the lens limit leaves the shot. */
+export function widenForPartner(pose: DronePose, other: SampledPlayerState, aspect: number): void {
+  const half = ((other.viewOffsetZ || 64) + 8) / 2;
+  const slope = bodyFrustumSlope(other.originX - pose.x, other.originZ + half - pose.y, -other.originY - pose.z,
+    half, pose.yaw, pose.pitch, pose.roll, aspect);
+  const needed = 2 * Math.atan(slope / (0.75 * 0.98)) / RAD;
+  if (needed <= 116) pose.fov = Math.max(pose.fov, needed);
+}
 
 /** Keep the planned lead and banking until the player's footprint reaches the frame margin. */
 export function frameDronePlayer(
