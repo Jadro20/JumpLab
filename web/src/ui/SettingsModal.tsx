@@ -17,7 +17,18 @@ import {
   ViewerSettings,
 } from '../modes/DualPovRenderer';
 import {
-  GhostChamsMode,
+  CHAMS_ACCENT_SWATCHES,
+  CHAMS_CATEGORIES,
+  CHAMS_OVERLAY_PRESETS,
+  CHAMS_STYLE_CATALOG,
+  type CanonicalChamsMode,
+  type ChamsCategory,
+  type ChamsOverlayPreset,
+  getChamsStyleDef,
+  modeImpliesXRay,
+  resolveCanonicalChamsMode,
+} from '../render/ChamsStyles';
+import {
   GhostModelStyle,
   SLOT_CSS_HEX,
   Tf2TeamSkin,
@@ -85,6 +96,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [serverBusy, setServerBusy] = useState(false);
   const [clearScope, setClearScope] = useState<'demos' | 'maps' | 'all' | null>(null);
   const [showAllSlots, setShowAllSlots] = useState(false);
+  const [chamsFilter, setChamsFilter] = useState<'all' | ChamsCategory>('all');
+  const [userPickedAccent, setUserPickedAccent] = useState(false);
 
   useEffect(() => { setClearScope(null); }, [page]);
 
@@ -141,6 +154,122 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setServerBusy(false);
     }
   };
+
+  const canonicalChamsMode = resolveCanonicalChamsMode(viewerSettings.ghostChamsMode);
+  const activeStyleDef = getChamsStyleDef(viewerSettings.ghostChamsMode);
+  const isXRayActive = viewerSettings.ghostChamsXRay || modeImpliesXRay(viewerSettings.ghostChamsMode);
+  const loadedSlotCount = slotMetas.filter(Boolean).length;
+  const customOverrideCount = viewerSettings.slotModelOverrides.filter(
+    (ov) => ov && ov !== 'global',
+  ).length;
+  const hasSecondaryOverride = viewerSettings.slotModelOverrides.some(
+    (ov) => ov !== 'global' && ov !== 'silhouette' && getChamsStyleDef(ov).usesSecondaryColor,
+  );
+  const hasAnimatedOverride = viewerSettings.slotModelOverrides.some(
+    (ov) => ov !== 'global' && ov !== 'silhouette' && getChamsStyleDef(ov).animated,
+  );
+  const hasPatternOverride = viewerSettings.slotModelOverrides.some(
+    (ov) => ov !== 'global' && ov !== 'silhouette' && getChamsStyleDef(ov).usesPatternScale,
+  );
+  const visibleChamsStyles =
+    chamsFilter === 'all'
+      ? CHAMS_STYLE_CATALOG
+      : CHAMS_STYLE_CATALOG.filter((s) => s.category === chamsFilter);
+
+  const selectChamsStyle = (id: CanonicalChamsMode) => {
+    const nextDef = getChamsStyleDef(id);
+    const patch: Partial<ViewerSettings> = {
+      ghostChamsMode: id,
+    };
+    if (id !== 'normal' && id !== 'standard') {
+      // Stylized chams should immediately apply to REF too so all runners show the picked style.
+      patch.refStandardModel = false;
+    }
+    if (id === 'standard') {
+      patch.slotModelOverrides = new Array<SlotModelOverride>(MAX_RUN_SLOTS).fill('global');
+    }
+    if (!userPickedAccent && nextDef.usesSecondaryColor) {
+      patch.ghostChamsColor2 = nextDef.defaultColor2;
+    }
+    onChangeViewerSettings(patch);
+  };
+
+  const applyChamsPreset = (preset: ChamsOverlayPreset) => {
+    setUserPickedAccent(false);
+    if (chamsFilter !== 'all' && getChamsStyleDef(preset.mode).category !== chamsFilter) {
+      setChamsFilter('all');
+    }
+    const basePatch: Partial<ViewerSettings> = {
+      ghostModelStyle: 'tf2',
+      ghostChamsMode: preset.mode,
+      refStandardModel: preset.refStandardModel,
+      slotModelOverrides: new Array<SlotModelOverride>(MAX_RUN_SLOTS).fill('global'),
+      ghostTintStrength: preset.tintStrength,
+      ghostRimGlow: preset.rimGlow,
+      ghostOpacity: preset.opacity,
+      ghostScale: preset.scale,
+      ghostChamsXRay: preset.xray,
+      ghostChamsXRayOpacity: preset.xrayOpacity,
+      ghostChamsXRayColor: preset.xrayColor,
+      ghostChamsColor2: preset.secondaryColor,
+      ghostChamsAnimSpeed: preset.animSpeed,
+      ghostChamsPatternScale: preset.patternScale,
+    };
+    if (preset.id === 'cinematic-tf2') {
+      Object.assign(basePatch, {
+        trailWidth: 1.0,
+        trailOpacity: 0.85,
+        trailXRay: false,
+        tracerWidth: 1.0,
+        tracerOpacity: 0.75,
+        explosionMarkScale: 1.0,
+        tracersXRay: false,
+        projectileScale: 1.0,
+        distanceThicknessBoost: true,
+      });
+    } else if (preset.id === 'ghost-tint') {
+      Object.assign(basePatch, {
+        ghostTintStrength: 0.28,
+        ghostRimGlow: 0.72,
+        ghostOpacity: 0.78,
+        trailWidth: 0.6,
+        trailOpacity: 0.8,
+        trailXRay: false,
+        tracerWidth: 0.6,
+        tracerOpacity: 0.7,
+        explosionMarkScale: 0.8,
+        tracersXRay: false,
+        projectileScale: 1.0,
+        distanceThicknessBoost: true,
+      });
+    } else if (preset.id === 'far-overview') {
+      Object.assign(basePatch, {
+        trailWidth: 2.8,
+        trailOpacity: 0.95,
+        trailXRay: false,
+        tracerWidth: 2.6,
+        tracerOpacity: 0.9,
+        explosionMarkScale: 2.0,
+        tracersXRay: false,
+        projectileScale: 1.6,
+        distanceThicknessBoost: true,
+      });
+    } else if (preset.id === 'xray-chams') {
+      Object.assign(basePatch, {
+        trailWidth: 2.0,
+        trailOpacity: 0.9,
+        trailXRay: true,
+        tracerWidth: 2.2,
+        tracerOpacity: 0.88,
+        explosionMarkScale: 1.6,
+        tracersXRay: true,
+        projectileScale: 1.4,
+        distanceThicknessBoost: true,
+      });
+    }
+    onChangeViewerSettings(basePatch);
+  };
+
   return (
     <SettingsNavigator page={page} onPage={onPage} request={request} dockLeft={dockLeft} onDock={toggleDock}
       onClose={onClose} onReset={onResetDefaults}>
@@ -347,145 +476,344 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       </section>}
 
       {page === 'models' && <section>
-        <div>
-          <label className="mb-1 block text-zinc-400">Ghost Player Model</label>
-          <select
-            aria-label="Ghost player model"
-            value={viewerSettings.ghostModelStyle}
-            onChange={(e) =>
-              onChangeViewerSettings({
-                ghostModelStyle: e.target.value as GhostModelStyle,
-              })
-            }
-            className="w-full rounded border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-zinc-100"
-          >
-            <option value="tf2">TF2 Soldier / Demoman (Local VPK)</option>
-            <option value="silhouette">Classic Fresnel Silhouette</option>
-          </select>
-        </div>
-        <div className="space-y-3 rounded-lg border border-zinc-800/80 bg-zinc-900/40 p-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        {/* Curated One-Click Visual Presets */}
+        <div className="space-y-2 rounded-lg border border-zinc-800/80 bg-zinc-900/40 p-2.5">
+          <div className="flex items-center justify-between gap-2">
             <span className="font-semibold uppercase tracking-wider text-zinc-300">
-              Visual presets
+              Visual Presets
             </span>
-            <div className="flex flex-wrap items-center gap-1">
-              <button
-                type="button"
-                onClick={() =>
-                  onChangeViewerSettings({
-                    ghostModelStyle: 'tf2',
-                    ghostChamsMode: 'standard',
-                    ghostOpacity: 1.0,
-                    ghostScale: 1.0,
-                    trailWidth: 1.0,
-                    trailOpacity: 0.85,
-                    trailXRay: false,
-                    tracerWidth: 1.0,
-                    tracerOpacity: 0.75,
-                    explosionMarkScale: 1.0,
-                    tracersXRay: false,
-                    projectileScale: 1.0,
-                    distanceThicknessBoost: true,
-                  })
-                }
-                className="rounded border border-emerald-500/50 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 hover:bg-emerald-500/25"
-              >
-                Cinematic TF2
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  onChangeViewerSettings({
-                    ghostChamsMode: 'normal',
-                    refStandardModel: true,
-                    ghostTintStrength: 0.28,
-                    ghostRimGlow: 0.72,
-                    ghostOpacity: 0.78,
-                    ghostScale: 1.0,
-                    trailWidth: 0.6,
-                    trailOpacity: 0.8,
-                    trailXRay: false,
-                    tracerWidth: 0.6,
-                    tracerOpacity: 0.7,
-                    explosionMarkScale: 0.8,
-                    tracersXRay: false,
-                    projectileScale: 1.0,
-                    distanceThicknessBoost: true,
-                  })
-                }
-                className="rounded border border-zinc-700 bg-zinc-800 px-2 py-0.5 text-[10px] font-medium text-zinc-200 hover:bg-zinc-700"
-              >
-                Ghost Tint
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  onChangeViewerSettings({
-                    ghostChamsMode: 'flat-glow',
-                    ghostTintStrength: 0.85,
-                    ghostRimGlow: 1.25,
-                    ghostOpacity: 1.0,
-                    ghostScale: 1.25,
-                    trailWidth: 2.8,
-                    trailOpacity: 0.95,
-                    trailXRay: false,
-                    tracerWidth: 2.6,
-                    tracerOpacity: 0.9,
-                    explosionMarkScale: 2.0,
-                    tracersXRay: false,
-                    projectileScale: 1.6,
-                    distanceThicknessBoost: true,
-                  })
-                }
-                className="rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300 hover:bg-amber-500/25"
-              >
-                Far Overview
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  onChangeViewerSettings({
-                    ghostChamsMode: 'xray-glow',
-                    ghostTintStrength: 0.65,
-                    ghostRimGlow: 1.15,
-                    ghostOpacity: 0.95,
-                    ghostScale: 1.1,
-                    trailWidth: 2.0,
-                    trailOpacity: 0.9,
-                    trailXRay: true,
-                    tracerWidth: 2.2,
-                    tracerOpacity: 0.88,
-                    explosionMarkScale: 1.6,
-                    tracersXRay: true,
-                    projectileScale: 1.4,
-                    distanceThicknessBoost: true,
-                  })
-                }
-                className="rounded border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-semibold text-cyan-300 hover:bg-cyan-500/25"
-              >
-                X-Ray Chams
-              </button>
-            </div>
+            <span className="rounded bg-zinc-800/90 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
+              {activeStyleDef.label}{isXRayActive ? ' · X-Ray' : ''}
+            </span>
+          </div>
+          <div className="chams-preset-grid">
+            {CHAMS_OVERLAY_PRESETS.map((preset) => {
+              const presetLabel = preset.id === 'xray-chams' ? 'X-Ray Chams' : preset.label;
+              const presetActive =
+                canonicalChamsMode === resolveCanonicalChamsMode(preset.mode) &&
+                isXRayActive === preset.xray &&
+                (!getChamsStyleDef(preset.mode).usesSecondaryColor ||
+                  viewerSettings.ghostChamsColor2.toLowerCase() === preset.secondaryColor.toLowerCase());
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  data-active={presetActive}
+                  title={preset.description}
+                  onClick={() => applyChamsPreset(preset)}
+                  className="chams-preset-btn"
+                >
+                  <span
+                    className="chams-preset-dot"
+                    style={{ background: preset.previewGradient }}
+                  />
+                  <span className="truncate">{presetLabel}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Chams Studio Visual Style Gallery */}
+        <div className="space-y-2.5 rounded-lg border border-zinc-800/80 bg-zinc-900/40 p-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold uppercase tracking-wider text-zinc-300">
+              Chams Studio
+            </span>
+            <span className="text-[10px] text-zinc-400">
+              {CHAMS_STYLE_CATALOG.length} live styles
+            </span>
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5 ">
+          {(customOverrideCount > 0 || (viewerSettings.refStandardModel && canonicalChamsMode !== 'standard')) && (
+            <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-md border border-amber-500/35 bg-amber-950/30 px-2 py-1 text-[10px] text-amber-200">
+              <span>
+                {customOverrideCount > 0
+                  ? `${customOverrideCount} runner${customOverrideCount === 1 ? '' : 's'} using custom overrides`
+                  : 'REF runner stays Standard TF2'}
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  onChangeViewerSettings({
+                    refStandardModel: false,
+                    slotModelOverrides: new Array<SlotModelOverride>(MAX_RUN_SLOTS).fill('global'),
+                  })
+                }
+                className="rounded border border-amber-400/50 bg-amber-500/20 px-1.5 py-0.5 font-semibold text-amber-100 hover:bg-amber-500/35"
+              >
+                Apply to all
+              </button>
+            </div>
+          )}
+
+          <div className="chams-filter-bar" role="group" aria-label="Chams category filter">
+            <button
+              type="button"
+              aria-pressed={chamsFilter === 'all'}
+              onClick={() => setChamsFilter('all')}
+            >
+              All
+            </button>
+            {CHAMS_CATEGORIES.map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                aria-pressed={chamsFilter === cat.id}
+                onClick={() => setChamsFilter(cat.id)}
+              >
+                {cat.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="chams-gallery" role="radiogroup" aria-label="Chams style">
+            {visibleChamsStyles.map((style) => {
+              const selected = canonicalChamsMode === style.id;
+              return (
+                <button
+                  key={style.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  title={`${style.label} — ${style.description}`}
+                  onClick={() => selectChamsStyle(style.id)}
+                  className="chams-card"
+                >
+                  <span
+                    className="chams-swatch"
+                    style={{ background: style.previewGradient }}
+                  >
+                    {style.animated && <span className="chams-anim-dot" title="Animated shader" />}
+                  </span>
+                  <span className="chams-card-label">{style.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-start gap-2 rounded-md border border-zinc-800/70 bg-zinc-950/60 px-2.5 py-1.5 text-[11px]">
+            <span
+              className="mt-0.5 h-3 w-3 shrink-0 rounded-full border border-white/25"
+              style={{ background: activeStyleDef.previewGradient }}
+            />
+            <span className="leading-snug text-zinc-300">
+              <strong className="text-zinc-100">{activeStyleDef.label}:</strong>{' '}
+              {activeStyleDef.description}
+            </span>
+          </div>
+
+          {/* Through-Walls X-Ray (compatible with ANY chams style!) */}
+          <div className="space-y-2 border-t border-zinc-800/70 pt-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className="flex cursor-pointer items-center gap-2 text-zinc-200">
+                <input
+                  type="checkbox"
+                  aria-label="Through-walls X-Ray"
+                  checked={isXRayActive}
+                  onChange={(e) =>
+                    onChangeViewerSettings({
+                      ghostChamsXRay: e.target.checked,
+                      ...(modeImpliesXRay(viewerSettings.ghostChamsMode)
+                        ? { ghostChamsMode: canonicalChamsMode }
+                        : {}),
+                    })
+                  }
+                />
+                <span className="font-medium">Through-Walls X-Ray (X)</span>
+              </label>
+              <span className="text-[10px] text-cyan-300/90">
+                {isXRayActive ? 'Works with any style' : 'Off'}
+              </span>
+            </div>
+
+            {isXRayActive && (
+              <div className="space-y-2 rounded-md border border-cyan-500/25 bg-cyan-950/15 p-2">
+                <div>
+                  <div className="mb-1 flex justify-between text-[11px] text-zinc-400">
+                    <span>X-Ray Behind-Wall Opacity</span>
+                    <span className="font-mono font-semibold text-cyan-300">
+                      {Math.round(viewerSettings.ghostChamsXRayOpacity * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.15}
+                    max={1.0}
+                    step={0.05}
+                    aria-label="X-Ray opacity"
+                    value={viewerSettings.ghostChamsXRayOpacity}
+                    onChange={(e) =>
+                      onChangeViewerSettings({ ghostChamsXRayOpacity: Number(e.target.value) })
+                    }
+                    className="w-full"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="flex cursor-pointer items-center gap-2 text-[11px] text-zinc-300">
+                    <input
+                      type="color"
+                      aria-label="X-Ray color"
+                      value={viewerSettings.ghostChamsXRayColor || '#22d3ee'}
+                      onChange={(e) =>
+                        onChangeViewerSettings({ ghostChamsXRayColor: e.target.value })
+                      }
+                      className="runner-color"
+                    />
+                    <span>
+                      Behind-Wall Color:{' '}
+                      <strong className="font-mono text-zinc-200">
+                        {viewerSettings.ghostChamsXRayColor || 'Runner'}
+                      </strong>
+                    </span>
+                  </label>
+                  {viewerSettings.ghostChamsXRayColor && (
+                    <button
+                      type="button"
+                      onClick={() => onChangeViewerSettings({ ghostChamsXRayColor: '' })}
+                      className="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] text-zinc-300 hover:bg-zinc-800"
+                    >
+                      Match Runner
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Secondary Accent Color, Animation Speed & Pattern Scale */}
+          {(activeStyleDef.usesSecondaryColor ||
+            activeStyleDef.animated ||
+            activeStyleDef.usesPatternScale ||
+            hasSecondaryOverride ||
+            hasAnimatedOverride ||
+            hasPatternOverride) && (
+            <div className="space-y-2.5 border-t border-zinc-800/70 pt-2">
+              {(activeStyleDef.usesSecondaryColor || hasSecondaryOverride) && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-zinc-400">Accent / Secondary Color</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUserPickedAccent(false);
+                        onChangeViewerSettings({
+                          ghostChamsColor2: activeStyleDef.defaultColor2,
+                        });
+                      }}
+                      className="rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 text-[10px] text-zinc-300 hover:bg-zinc-800"
+                    >
+                      Style Default
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <input
+                      type="color"
+                      aria-label="Secondary chams color"
+                      value={viewerSettings.ghostChamsColor2}
+                      onChange={(e) => {
+                        setUserPickedAccent(true);
+                        onChangeViewerSettings({ ghostChamsColor2: e.target.value });
+                      }}
+                      className="runner-color"
+                    />
+                    {CHAMS_ACCENT_SWATCHES.map((sw) => (
+                      <button
+                        key={sw.hex}
+                        type="button"
+                        title={`${sw.label} (${sw.hex})`}
+                        aria-label={`Accent ${sw.label}`}
+                        aria-pressed={
+                          viewerSettings.ghostChamsColor2.toLowerCase() === sw.hex.toLowerCase()
+                        }
+                        onClick={() => {
+                          setUserPickedAccent(true);
+                          onChangeViewerSettings({ ghostChamsColor2: sw.hex });
+                        }}
+                        style={{ backgroundColor: sw.hex }}
+                        className="chams-accent-dot"
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {(activeStyleDef.animated ||
+                activeStyleDef.usesPatternScale ||
+                hasAnimatedOverride ||
+                hasPatternOverride) && (
+                <div className="grid grid-cols-2 gap-3">
+                  {(activeStyleDef.animated || hasAnimatedOverride) && (
+                    <div>
+                      <div className="mb-1 flex justify-between text-zinc-400">
+                        <span>Anim Speed</span>
+                        <span className="font-mono text-cyan-300">
+                          {viewerSettings.ghostChamsAnimSpeed <= 0.01
+                            ? 'Paused'
+                            : `${viewerSettings.ghostChamsAnimSpeed.toFixed(2)}×`}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={3}
+                        step={0.05}
+                        aria-label="Chams animation speed"
+                        value={viewerSettings.ghostChamsAnimSpeed}
+                        onChange={(e) =>
+                          onChangeViewerSettings({ ghostChamsAnimSpeed: Number(e.target.value) })
+                        }
+                        className="w-full"
+                      />
+                    </div>
+                  )}
+                  {(activeStyleDef.usesPatternScale || hasPatternOverride) && (
+                    <div>
+                      <div className="mb-1 flex justify-between text-zinc-400">
+                        <span>Pattern Scale</span>
+                        <span className="font-mono text-amber-300">
+                          {viewerSettings.ghostChamsPatternScale.toFixed(2)}×
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.5}
+                        max={2.5}
+                        step={0.05}
+                        aria-label="Chams pattern scale"
+                        value={viewerSettings.ghostChamsPatternScale}
+                        onChange={(e) =>
+                          onChangeViewerSettings({
+                            ghostChamsPatternScale: Number(e.target.value),
+                          })
+                        }
+                        className="w-full"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Core Player Model Tuning, Team Skin, REF & Cosmetics */}
+        <div className="space-y-3 rounded-lg border border-zinc-800/80 bg-zinc-900/40 p-2.5">
+          <div className="grid grid-cols-2 gap-2.5">
             <div>
-              <label className="mb-1 block text-zinc-400">Shading / Chams Mode</label>
+              <label className="mb-1 block text-zinc-400">Ghost Player Model</label>
               <select
-                aria-label="Chams style"
-                value={viewerSettings.ghostChamsMode}
+                aria-label="Ghost player model"
+                value={viewerSettings.ghostModelStyle}
                 onChange={(e) =>
                   onChangeViewerSettings({
-                    ghostChamsMode: e.target.value as GhostChamsMode,
+                    ghostModelStyle: e.target.value as GhostModelStyle,
                   })
                 }
                 className="w-full rounded border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-zinc-100"
               >
-                <option value="standard">Standard TF2 (Opaque / Cinematic)</option>
-                <option value="normal">Ghost Tint (Textured + Rim)</option>
-                <option value="xray">X-Ray Chams (Through Walls)</option>
-                <option value="flat-glow">Solid Glow Chams</option>
-                <option value="xray-glow">X-Ray + Solid Glow Chams</option>
+                <option value="tf2">TF2 Soldier / Demoman</option>
+                <option value="silhouette">Classic Silhouette</option>
               </select>
             </div>
 
@@ -506,58 +834,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <option value="versus">BLU vs RED (Alternating)</option>
               </select>
             </div>
-
-            <div>
-              <div className="mb-1 flex justify-between text-zinc-400">
-                <span>Ghost Opacity</span>
-                <span className="font-mono font-semibold text-sky-400">
-                  {viewerSettings.ghostChamsMode === 'standard'
-                    ? '100%'
-                    : `${Math.round(viewerSettings.ghostOpacity * 100)}%`}
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0.2}
-                max={1.0}
-                step={0.05}
-                disabled={viewerSettings.ghostChamsMode === 'standard'}
-                aria-label="Ghost opacity"
-                value={viewerSettings.ghostOpacity}
-                onChange={(e) =>
-                  onChangeViewerSettings({ ghostOpacity: Number(e.target.value) })
-                }
-                className="w-full disabled:opacity-40"
-              />
-            </div>
-
-            <div>
-              <div className="mb-1 flex justify-between text-zinc-400">
-                <span title="Controls opacity of rockets, flames, smoke & stickies fired by ghost / secondary runners">
-                  Ghost Rockets
-                </span>
-                <span className="font-mono font-semibold text-amber-300">
-                  {viewerSettings.ghostProjectileOpacity <= 0.01
-                    ? 'Hidden'
-                    : `${Math.round(viewerSettings.ghostProjectileOpacity * 100)}%`}
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={1.0}
-                step={0.05}
-                aria-label="Ghost projectile opacity"
-                value={viewerSettings.ghostProjectileOpacity}
-                onChange={(e) =>
-                  onChangeViewerSettings({
-                    ghostProjectileOpacity: Number(e.target.value),
-                  })
-                }
-                className="w-full"
-              />
-            </div>
           </div>
+
+          <label className="flex cursor-pointer items-start gap-2 rounded-md border border-zinc-800/70 bg-zinc-950/50 px-2.5 py-1.5 text-[11px] text-zinc-300">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={viewerSettings.refStandardModel}
+              onChange={(e) =>
+                onChangeViewerSettings({ refStandardModel: e.target.checked })
+              }
+            />
+            <span>
+              Keep <strong className="text-amber-300">REF</strong> runner as Standard TF2
+              {viewerSettings.refStandardModel && canonicalChamsMode !== 'standard' && (
+                <span className="block text-[10px] text-zinc-400">
+                  {loadedSlotCount > 1
+                    ? `Rivals wear ${activeStyleDef.label} while REF stays Standard TF2`
+                    : canonicalChamsMode === 'normal'
+                      ? 'Solo run stays Standard TF2; added rivals render as Ghosts'
+                      : `Solo run previews ${activeStyleDef.label}; REF stays Standard TF2 in multi-runner races`}
+                </span>
+              )}
+            </span>
+          </label>
 
           <div className="grid grid-cols-2 gap-3">
             <div>
@@ -602,6 +902,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
             <div>
               <div className="mb-1 flex justify-between text-zinc-400">
+                <span>Ghost Opacity</span>
+                <span className="font-mono font-semibold text-sky-400">
+                  {canonicalChamsMode === 'standard' && customOverrideCount === 0
+                    ? '100%'
+                    : `${Math.round(viewerSettings.ghostOpacity * 100)}%`}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0.2}
+                max={1.0}
+                step={0.05}
+                disabled={canonicalChamsMode === 'standard' && customOverrideCount === 0}
+                aria-label="Ghost opacity"
+                value={viewerSettings.ghostOpacity}
+                onChange={(e) =>
+                  onChangeViewerSettings({ ghostOpacity: Number(e.target.value) })
+                }
+                className="w-full disabled:opacity-40"
+              />
+            </div>
+            <div>
+              <div className="mb-1 flex justify-between text-zinc-400">
                 <span>Model Scale</span>
                 <span className="font-mono text-amber-300">
                   {viewerSettings.ghostScale.toFixed(2)}×
@@ -616,6 +939,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 value={viewerSettings.ghostScale}
                 onChange={(e) =>
                   onChangeViewerSettings({ ghostScale: Number(e.target.value) })
+                }
+                className="w-full"
+              />
+            </div>
+            <div className="col-span-2">
+              <div className="mb-1 flex justify-between text-zinc-400">
+                <span title="Controls opacity of rockets, flames, smoke & stickies fired by ghost / secondary runners">
+                  Ghost Rockets
+                </span>
+                <span className="font-mono font-semibold text-amber-300">
+                  {viewerSettings.ghostProjectileOpacity <= 0.01
+                    ? 'Hidden'
+                    : `${Math.round(viewerSettings.ghostProjectileOpacity * 100)}%`}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1.0}
+                step={0.05}
+                aria-label="Ghost projectile opacity"
+                value={viewerSettings.ghostProjectileOpacity}
+                onChange={(e) =>
+                  onChangeViewerSettings({
+                    ghostProjectileOpacity: Number(e.target.value),
+                  })
                 }
                 className="w-full"
               />
@@ -699,15 +1048,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
         <div className="space-y-2 rounded-lg border border-zinc-800/80 bg-zinc-900/40 p-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[11px] font-medium text-zinc-300">
-              Runner colors &amp; models
-            </span>
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] font-medium text-zinc-300">
+                Runner Colors &amp; Per-Runner Chams
+              </span>
+              {customOverrideCount > 0 && (
+                <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-amber-300">
+                  {customOverrideCount} custom
+                </span>
+              )}
+            </div>
             <div className="flex flex-wrap items-center gap-1">
               <button
                 type="button"
                 onClick={() => {
                   onChangeViewerSettings({
                     ghostChamsMode: 'normal',
+                    ghostChamsXRay: false,
                     refStandardModel: true,
                     slotModelOverrides: new Array<SlotModelOverride>(MAX_RUN_SLOTS).fill('global'),
                   });
@@ -725,10 +1082,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 }
                 className="rounded border border-zinc-700 bg-zinc-800 px-2 py-0.5 text-[10px] text-zinc-300 hover:bg-zinc-700"
               >
-                Use global models
+                Reset overrides
               </button>
-              <button type="button" onClick={() => onChangeViewerSettings({ slotColors: [...SLOT_CSS_HEX] })}
-                className="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] text-zinc-300 hover:bg-zinc-800">
+              <button
+                type="button"
+                onClick={() => onChangeViewerSettings({ slotColors: [...SLOT_CSS_HEX] })}
+                className="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] text-zinc-300 hover:bg-zinc-800"
+              >
                 Reset colors
               </button>
               <button
@@ -754,64 +1114,105 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </span>
           </label>
 
-          <div className="grid grid-cols-1 gap-1.5">
+          <div
+            className={
+              showAllSlots
+                ? 'grid max-h-72 grid-cols-1 gap-1.5 overflow-y-auto pr-1'
+                : 'grid grid-cols-1 gap-1.5'
+            }
+          >
             {Array.from({ length: MAX_RUN_SLOTS }, (_, idx) => idx)
               .filter((idx) => showAllSlots || idx < 5 || Boolean(slotMetas[idx]))
               .map((idx) => {
-              const meta = slotMetas[idx] ?? null;
-              const hex =
-                viewerSettings.slotColors[idx] ?? SLOT_CSS_HEX[idx % SLOT_CSS_HEX.length];
-              const runner = meta?.playerName ?? `Slot ${idx + 1}`;
-              const val = viewerSettings.slotModelOverrides[idx] ?? 'global';
-              return (
-                <div
-                  key={idx}
-                  className={`flex items-center justify-between gap-2 rounded border px-2 py-1 ${
-                    meta
-                      ? 'border-zinc-800 bg-zinc-950/70'
-                      : 'border-zinc-800/50 bg-zinc-950/30 opacity-65'
-                  }`}
-                >
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <input type="color" value={hex} title={`Change ${runner}’s color`}
-                      aria-label={`Slot ${idx + 1} color`} className="runner-color"
-                      onChange={event => {
-                        const next = [...viewerSettings.slotColors];
-                        while (next.length < MAX_RUN_SLOTS) next.push(SLOT_CSS_HEX[next.length % SLOT_CSS_HEX.length]);
-                        next[idx] = event.target.value;
-                        onChangeViewerSettings({slotColors: next});
-                      }}/>
-                    <span className="truncate text-[11px] text-zinc-200" title={runner}>
-                      {meta ? `${idx + 1} · ${runner}` : runner}
-                    </span>
-                    {idx === refSlot && meta && (
-                      <span className="rounded bg-amber-500/20 px-1 text-[8px] font-bold text-amber-300">
-                        REF
-                      </span>
-                    )}
-                  </div>
-                  <select
-                    aria-label={`Slot ${idx + 1} model`}
-                    value={val}
-                    onChange={(e) => {
-                      const next = [...viewerSettings.slotModelOverrides];
-                      while (next.length < MAX_RUN_SLOTS) next.push('global');
-                      next[idx] = e.target.value as SlotModelOverride;
-                      onChangeViewerSettings({ slotModelOverrides: next });
-                    }}
-                    className="rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 text-[10px] text-zinc-100"
+                const meta = slotMetas[idx] ?? null;
+                const hex =
+                  viewerSettings.slotColors[idx] ?? SLOT_CSS_HEX[idx % SLOT_CSS_HEX.length];
+                const runner = meta?.playerName ?? `Slot ${idx + 1}`;
+                const val = viewerSettings.slotModelOverrides[idx] ?? 'global';
+                const isCustom = val !== 'global';
+                const stylePreview =
+                  val !== 'global' && val !== 'silhouette'
+                    ? getChamsStyleDef(val).previewGradient
+                    : null;
+                return (
+                  <div
+                    key={idx}
+                    className={`flex items-center justify-between gap-2 rounded border px-2 py-1 ${
+                      meta
+                        ? 'border-zinc-800 bg-zinc-950/70'
+                        : 'border-zinc-800/50 bg-zinc-950/30 opacity-65'
+                    }`}
                   >
-                    <option value="global">Global</option>
-                    <option value="standard">Standard TF2</option>
-                    <option value="normal">Ghost Tint</option>
-                    <option value="xray">X-Ray Chams</option>
-                    <option value="flat-glow">Solid Glow</option>
-                    <option value="xray-glow">X-Ray + Glow</option>
-                    <option value="silhouette">Silhouette</option>
-                  </select>
-                </div>
-              );
-            })}
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <input
+                        type="color"
+                        value={hex}
+                        title={`Change ${runner}’s color`}
+                        aria-label={`Slot ${idx + 1} color`}
+                        className="runner-color"
+                        onChange={(event) => {
+                          const next = [...viewerSettings.slotColors];
+                          while (next.length < MAX_RUN_SLOTS) {
+                            next.push(SLOT_CSS_HEX[next.length % SLOT_CSS_HEX.length]);
+                          }
+                          next[idx] = event.target.value;
+                          onChangeViewerSettings({ slotColors: next });
+                        }}
+                      />
+                      <span className="truncate text-[11px] text-zinc-200" title={runner}>
+                        {meta ? `${idx + 1} · ${runner}` : runner}
+                      </span>
+                      {idx === refSlot && meta && (
+                        <span className="rounded bg-amber-500/20 px-1 text-[8px] font-bold text-amber-300">
+                          REF
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      {stylePreview && (
+                        <span
+                          className="h-3 w-3 shrink-0 rounded-full border border-white/25"
+                          style={{ background: stylePreview }}
+                        />
+                      )}
+                      <select
+                        aria-label={`Slot ${idx + 1} model`}
+                        value={val}
+                        onChange={(e) => {
+                          const next = [...viewerSettings.slotModelOverrides];
+                          while (next.length < MAX_RUN_SLOTS) next.push('global');
+                          next[idx] = e.target.value as SlotModelOverride;
+                          onChangeViewerSettings({ slotModelOverrides: next });
+                        }}
+                        className={`rounded border px-1.5 py-0.5 text-[10px] text-zinc-100 ${
+                          isCustom
+                            ? 'border-amber-500/50 bg-amber-950/30'
+                            : 'border-zinc-700 bg-zinc-900'
+                        }`}
+                      >
+                        <option value="global">Global ({activeStyleDef.shortLabel})</option>
+                        <option value="silhouette">Classic Silhouette</option>
+                        {CHAMS_CATEGORIES.map((cat) => (
+                          <optgroup key={cat.id} label={cat.label}>
+                            {CHAMS_STYLE_CATALOG.filter((s) => s.category === cat.id).map(
+                              (style) => (
+                                <option key={style.id} value={style.id}>
+                                  {style.label}
+                                </option>
+                              ),
+                            )}
+                          </optgroup>
+                        ))}
+                        {(val === 'xray' || val === 'flat-glow' || val === 'xray-glow') && (
+                          <optgroup label="Legacy">
+                            <option value={val}>{val} (Legacy)</option>
+                          </optgroup>
+                        )}
+                      </select>
+                    </div>
+                  </div>
+                );
+              })}
           </div>
         </div>
       </section>}

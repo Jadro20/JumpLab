@@ -3,6 +3,9 @@ import {
   Camera, ChevronRight, Crosshair, FolderCog, PanelLeft, PanelRight, Rocket, RotateCcw,
   Route, Search, SlidersHorizontal, Sun, Users, Volume2, X, Paintbrush,
 } from 'lucide-react';
+import { CHAMS_STYLE_CATALOG } from '../render/ChamsStyles';
+
+const chamsSearchKeywords = CHAMS_STYLE_CATALOG.flatMap((s) => [s.id, s.label, ...s.keywords]).join(' ');
 
 const groups = {
   Camera: Camera,
@@ -19,10 +22,10 @@ const groups = {
 // Each entry is also a destination for toolbar shortcuts and search results.
 const pages = {
   view: ['Camera', 'View', 'Dual POV layout, aspect ratio, field of view, opponent ghosts', 'fov desired split screen stacked side by side letterbox viewport panes'],
-  drone: ['Camera', 'Drone', 'Tracking, framing, race leader and distance', 'director v3 v4 follow player race first place leader pair two close runners gap handoff spiral wall buffer avoidance weight near far orbit angle path pace preset dynamic speed fov advanced distance sections'],
+  drone: ['Camera', 'Drone', 'Tracking, framing, race leader and distance', 'director v3 v4 follow player race first place leader pair two close runners gap handoff spiral wall buffer avoidance weight near far orbit angle path pace preset dynamic speed fov advanced distance sections motion smooth glide steady responsive minimum shot confirm lead zoom'],
   rocket: ['Camera', 'Rocket POV', 'Syncs, prespeeds and rocket framing', 'cinematic original wide camera sync picker flight'],
-  models: ['Players', 'Models', 'Chams, colors, opacity, cosmetics and glow', 'ghost tint xray through walls unusual effects hats model scale silhouette presets shading team skin rim ghost rockets transparency'],
-  runners: ['Players', 'Runners', 'Per-run models, slot colors and 3D nametags', 'tags name size compact overrides individual ref reference runner colour'],
+  models: ['Players', 'Models', 'Chams Studio, X-Ray, accents, opacity, cosmetics and glow', `chams studio ghost tint xray through walls behind wall accent secondary color animation speed pattern scale ref reference runner unusual effects hats model scale silhouette presets shading team skin rim ghost rockets transparency ${chamsSearchKeywords}`],
+  runners: ['Players', 'Runners', 'Per-runner chams, slot colors and 3D nametags', 'tags name size compact overrides individual ref reference runner colour per runner chams styles'],
   weapons: ['Weapons', 'Viewmodel & skins', 'Handedness, weapon finish, unusual and killstreak sheen', 'pov gun skins paint australium stock low spec detailed left right original centered hidden effects team shine camo jungle desert tiger stripe brass hot cool isotope'],
   projectiles: ['Projectiles', 'Models', 'Projectile size, visibility and visual presets', 'rockets pipes stickies grenades tf2 rainbow classic scale'],
   smoke: ['Projectiles', 'Rockets', 'Smoke, exhaust and explosion styles', 'blast impact sphere burst color opacity plume size trails rainbow classic'],

@@ -14,6 +14,7 @@ import { sourceToThree } from '../engine/coords';
 import { SharedLightingUniforms } from './DynamicLights';
 import { UnusualEffectAura } from './UnusualEffects';
 import {
+  CHAMS_GLSL_LIBRARY,
   createIdentityBoneMatrices,
   createTf2GhostMaterials,
   createTf2XRayChamsMaterial,
@@ -23,19 +24,40 @@ import {
   MAX_SHADER_BONES,
   Tf2ModelKey,
 } from './Tf2AssetLoader';
+import {
+  DEFAULT_CHAMS_ANIM_SPEED,
+  DEFAULT_CHAMS_COLOR2,
+  DEFAULT_CHAMS_PATTERN_SCALE,
+  DEFAULT_CHAMS_XRAY_OPACITY,
+  getChamsShaderIndex,
+  GhostChamsMode,
+  modeImpliesXRay,
+} from './ChamsStyles';
 
+export type { GhostChamsMode } from './ChamsStyles';
 export type GhostModelStyle = 'tf2' | 'silhouette';
-export type GhostChamsMode = 'standard' | 'normal' | 'xray' | 'flat-glow' | 'xray-glow';
 export type Tf2TeamSkin = 'blu' | 'red' | 'versus';
 
 export interface GhostChamsConfig {
   mode: GhostChamsMode;
-  /** Tint blend toward slot color (0.0 authentic TF2 -> 1.0 full chams tint). */
+  /** Tint blend toward slot color / stylized shader strength (0.0 -> 1.0). */
   tintStrength: number;
   /** Fresnel rim glow intensity (0.0 .. 1.5). */
   rimGlow: number;
   /** Uniform model scale multiplier (0.75 .. 2.0) for far-away viewing. */
   scale: number;
+  /** See-through-walls X-Ray pass enabled for ANY chams style (legacy 'xray'/'xray-glow' imply true). */
+  xray?: boolean;
+  /** Secondary accent hex color (e.g. '#22d3ee') used by dual-tone/animated styles. */
+  secondaryColor?: string;
+  /** Animation speed multiplier (0..3, default 1.0). */
+  animSpeed?: number;
+  /** Pattern scale multiplier (0.5..2.5, default 1.0). */
+  patternScale?: number;
+  /** Hidden-behind-wall X-Ray opacity multiplier (0.15..1.0, default 0.55). */
+  xrayOpacity?: number;
+  /** Optional separate color for behind-wall X-Ray silhouette (null/empty = use runner color). */
+  xrayColor?: string | null;
 }
 
 const DEG2RAD = Math.PI / 180;
@@ -49,26 +71,47 @@ const SOURCE_TO_THREE_MAT = new THREE.Matrix4().set(
 );
 
 const GHOST_VERT = /* glsl */ `
+  uniform vec3 uRootPos;
+  uniform float uModelScale;
+
   varying vec3 vWorldPos;
   varying vec3 vWorldNormal;
+  varying vec3 vLocalPos;
+  varying vec3 vLocalNormal;
+  varying vec3 vLocalViewDir;
 
   void main() {
     vec4 worldPos = modelMatrix * vec4(position, 1.0);
     vWorldPos = worldPos.xyz;
     vWorldNormal = normalize(mat3(modelMatrix) * normal);
+    float invScale = 1.0 / max(uModelScale, 0.01);
+    vLocalPos = (worldPos.xyz - uRootPos) * invScale;
+    vLocalNormal = vWorldNormal;
+    vLocalViewDir = normalize(cameraPosition - worldPos.xyz + vec3(0.00001));
     gl_Position = projectionMatrix * viewMatrix * worldPos;
   }
 `;
 
 const GHOST_FRAG = /* glsl */ `
   uniform vec3 uColor;
+  uniform vec3 uColor2;
+  uniform int uChamsStyle;
   uniform float uOpacity;
   uniform float uFadeNear;
   uniform float uFadeFar;
   uniform float uTime;
+  uniform float uAnimSpeed;
+  uniform float uPatternScale;
+  uniform float uTintStrength;
+  uniform float uRimGlow;
 
   varying vec3 vWorldPos;
   varying vec3 vWorldNormal;
+  varying vec3 vLocalPos;
+  varying vec3 vLocalNormal;
+  varying vec3 vLocalViewDir;
+
+  ${CHAMS_GLSL_LIBRARY}
 
   void main() {
     vec3 toCam = cameraPosition - vWorldPos;
@@ -81,17 +124,102 @@ const GHOST_FRAG = /* glsl */ `
     }
 
     vec3 n = normalize(vWorldNormal);
-    float fresnel = pow(1.0 - abs(dot(n, viewDir)), 2.1);
-    float scan = 0.90 + 0.10 * sin(vWorldPos.y * 0.45 - uTime * 4.5);
+    vec3 localN = normalize(vLocalNormal);
+    if (!gl_FrontFacing) {
+      n = -n;
+      localN = -localN;
+    }
 
-    vec3 coreColor = mix(uColor * 0.65, vec3(1.0), fresnel * 0.65);
-    float alpha = (0.24 + fresnel * 0.68) * uOpacity * distFade * scan;
+    if (uChamsStyle == 0) {
+      // Crisp studio-shaded opaque silhouette for Standard mode
+      vec3 sunDir = normalize(vec3(0.45, 0.82, 0.36));
+      float halfLambert = dot(n, sunDir) * 0.5 + 0.5;
+      halfLambert = halfLambert * halfLambert;
+      float hemi = n.y * 0.5 + 0.5;
+      vec3 amb = mix(vec3(0.28, 0.31, 0.38), vec3(0.58, 0.63, 0.72), hemi);
+      vec3 key = vec3(1.04, 1.00, 0.94) * (halfLambert * 0.80);
+      float rim = pow(max(1.0 - max(dot(n, viewDir), 0.0), 0.0001), 3.0) * 0.24;
+      vec3 lit = uColor * (amb + key) + mix(uColor, vec3(0.92, 0.96, 1.0), 0.5) * rim;
+      gl_FragColor = vec4(chamsLinearToSrgb(clamp(lit, 0.0, 1.0)), distFade);
+      return;
+    }
 
-    gl_FragColor = vec4(coreColor, clamp(alpha, 0.0, 0.92));
+    vec4 chamsRes = chamsEvaluateStyle(
+      uChamsStyle,
+      n,
+      localN,
+      vLocalPos,
+      viewDir,
+      normalize(vLocalViewDir),
+      dist,
+      vec3(0.5),
+      vec3(0.0),
+      0.0,
+      uColor,
+      uColor2,
+      uTintStrength,
+      uRimGlow,
+      uOpacity,
+      uTime,
+      uAnimSpeed,
+      uPatternScale
+    );
+
+    gl_FragColor = vec4(
+      chamsLinearToSrgb(clamp(chamsRes.rgb, 0.0, 1.0)),
+      clamp(chamsRes.a * distFade, 0.0, 0.98)
+    );
+  }
+`;
+
+const GHOST_XRAY_FRAG = /* glsl */ `
+  uniform vec3 uColor;
+  uniform float uOpacity;
+  uniform float uXRayOpacity;
+  uniform float uFadeNear;
+  uniform float uFadeFar;
+  uniform float uTime;
+  uniform float uAnimSpeed;
+  uniform float uRimGlow;
+
+  varying vec3 vWorldPos;
+  varying vec3 vWorldNormal;
+  varying vec3 vLocalPos;
+  varying vec3 vLocalNormal;
+  varying vec3 vLocalViewDir;
+
+  vec3 silXrayLinearToSrgb(vec3 c) {
+    return pow(max(c, vec3(0.0)), vec3(1.0 / 2.2));
+  }
+
+  void main() {
+    vec3 toCam = cameraPosition - vWorldPos;
+    float dist = length(toCam);
+    vec3 viewDir = toCam / max(dist, 0.0001);
+
+    float distFade = smoothstep(uFadeNear, uFadeFar, dist);
+    if (distFade <= 0.01) {
+      discard;
+    }
+
+    vec3 n = normalize(vWorldNormal);
+    float ndv = clamp(abs(dot(n, viewDir)), 0.0, 1.0);
+    float fresnel = pow(max(1.0 - ndv, 0.0001), 1.65);
+    float rim = clamp(fresnel * max(0.65, uRimGlow), 0.0, 1.0);
+    float t = uTime * uAnimSpeed;
+    float scan = 0.88 + 0.12 * sin(vLocalPos.y * 0.45 - t * 4.5);
+
+    vec3 colLin = mix(uColor * 0.72, uColor * 1.38 + vec3(0.28), rim * 0.78);
+    vec3 over = max(colLin - vec3(0.76), vec3(0.0));
+    colLin = min(colLin, vec3(0.76)) + over / (over + vec3(0.24)) * 0.24;
+
+    float alpha = (0.34 + rim * 0.62) * uOpacity * uXRayOpacity * distFade * scan;
+    gl_FragColor = vec4(silXrayLinearToSrgb(clamp(colLin, 0.0, 1.0)), clamp(alpha, 0.0, 0.90));
   }
 `;
 
 // Pre-allocated scratch math objects (zero per-frame heap allocations!)
+const _tmpCol = new THREE.Color();
 const _posThree = new THREE.Vector3();
 const _aimDir = new THREE.Vector3();
 const _aimTarget = new THREE.Vector3();
@@ -226,6 +354,9 @@ export class GhostPlayer {
   private silhouetteBodyGroup = new THREE.Group();
   private headMesh: THREE.Mesh;
   private silhouetteAimPivot = new THREE.Group();
+  private silhouettePrimaryMeshes: THREE.Mesh[] = [];
+  private silhouetteXRayMeshes: THREE.Mesh[] = [];
+  private silhouetteXRayMat: THREE.ShaderMaterial;
   private ringMesh: THREE.Mesh;
   private geometries: THREE.BufferGeometry[] = [];
   private ringMat: THREE.MeshBasicMaterial;
@@ -245,9 +376,17 @@ export class GhostPlayer {
 
   // Chams & scale customization
   private chamsMode: GhostChamsMode = 'normal';
+  private chamsStyleIndex = 1;
   private chamsTint = 0.22;
   private chamsRimGlow = 0.72;
   private ghostScale = 1.0;
+  private chamsXRayFlag = false;
+  private chamsSecondaryColor = new THREE.Color(DEFAULT_CHAMS_COLOR2);
+  private chamsAnimSpeed = DEFAULT_CHAMS_ANIM_SPEED;
+  private chamsPatternScale = DEFAULT_CHAMS_PATTERN_SCALE;
+  private chamsXRayOpacity = DEFAULT_CHAMS_XRAY_OPACITY;
+  private chamsXRayColorBuf = new THREE.Color();
+  private hasXRayColorOverride = false;
 
   // Skeletal animation state (zero-alloc buffers)
   private playerSourceWorldMats: THREE.Matrix4[] = createIdentityBoneMatrices();
@@ -291,58 +430,98 @@ export class GhostPlayer {
       fragmentShader: GHOST_FRAG,
       uniforms: {
         uColor: { value: new THREE.Color(colorHex) },
+        uColor2: { value: this.chamsSecondaryColor.clone() },
+        uChamsStyle: { value: this.chamsStyleIndex },
         uOpacity: { value: this.currentOpacity },
         uFadeNear: { value: this.currentFadeNear },
         uFadeFar: { value: this.currentFadeFar },
         uTime: { value: 0.0 },
+        uAnimSpeed: { value: this.chamsAnimSpeed },
+        uPatternScale: { value: this.chamsPatternScale },
+        uTintStrength: { value: this.chamsTint },
+        uRimGlow: { value: this.chamsRimGlow },
+        uRootPos: { value: new THREE.Vector3() },
+        uModelScale: { value: this.ghostScale },
       },
       transparent: true,
-      depthWrite: false,
+      depthWrite: true,
+      depthTest: true,
+      depthFunc: THREE.LessEqualDepth,
       side: THREE.DoubleSide,
     });
 
-    // Classic silhouette fallback
+    this.silhouetteXRayMat = new THREE.ShaderMaterial({
+      vertexShader: GHOST_VERT,
+      fragmentShader: GHOST_XRAY_FRAG,
+      uniforms: {
+        uColor: { value: new THREE.Color(colorHex) },
+        uOpacity: { value: this.currentOpacity },
+        uXRayOpacity: { value: this.chamsXRayOpacity },
+        uFadeNear: { value: this.currentFadeNear },
+        uFadeFar: { value: this.currentFadeFar },
+        uTime: { value: 0.0 },
+        uAnimSpeed: { value: this.chamsAnimSpeed },
+        uRimGlow: { value: this.chamsRimGlow },
+        uRootPos: { value: new THREE.Vector3() },
+        uModelScale: { value: this.ghostScale },
+      },
+      transparent: true,
+      depthTest: true,
+      depthFunc: THREE.GreaterDepth,
+      depthWrite: false,
+      side: THREE.FrontSide,
+    });
+
+    const addSilPart = (
+      geo: THREE.BufferGeometry,
+      parent: THREE.Object3D,
+      x: number,
+      y: number,
+      z: number,
+    ): THREE.Mesh => {
+      const m = new THREE.Mesh(geo, this.material);
+      m.position.set(x, y, z);
+      m.renderOrder = 9;
+      parent.add(m);
+      this.silhouettePrimaryMeshes.push(m);
+
+      const xm = new THREE.Mesh(geo, this.silhouetteXRayMat);
+      xm.renderOrder = 8;
+      xm.visible = false;
+      m.add(xm);
+      this.silhouetteXRayMeshes.push(xm);
+      return m;
+    };
+
+    // Classic silhouette fallback (all 20 stylized chams + two-pass behind-walls X-Ray!)
     const torsoGeo = new THREE.CylinderGeometry(11.5, 13.5, 34, 14);
     this.geometries.push(torsoGeo);
-    const torso = new THREE.Mesh(torsoGeo, this.material);
-    torso.position.y = 43;
-    this.silhouetteBodyGroup.add(torso);
+    addSilPart(torsoGeo, this.silhouetteBodyGroup, 0, 43, 0);
 
     const legGeo = new THREE.CylinderGeometry(4.8, 4.2, 26, 10);
     this.geometries.push(legGeo);
-    const leftLeg = new THREE.Mesh(legGeo, this.material);
-    leftLeg.position.set(-5.8, 13, 0);
-    const rightLeg = new THREE.Mesh(legGeo, this.material);
-    rightLeg.position.set(5.8, 13, 0);
-    this.silhouetteBodyGroup.add(leftLeg, rightLeg);
+    addSilPart(legGeo, this.silhouetteBodyGroup, -5.8, 13, 0);
+    addSilPart(legGeo, this.silhouetteBodyGroup, 5.8, 13, 0);
 
     const shoulderGeo = new THREE.BoxGeometry(28, 7, 12);
     this.geometries.push(shoulderGeo);
-    const shoulders = new THREE.Mesh(shoulderGeo, this.material);
-    shoulders.position.y = 57;
-    this.silhouetteBodyGroup.add(shoulders);
+    addSilPart(shoulderGeo, this.silhouetteBodyGroup, 0, 57, 0);
 
     this.silhouetteRoot.add(this.silhouetteBodyGroup);
 
     const headGeo = new THREE.SphereGeometry(8.5, 14, 12);
     this.geometries.push(headGeo);
-    this.headMesh = new THREE.Mesh(headGeo, this.material);
-    this.headMesh.position.y = 68;
-    this.silhouetteRoot.add(this.headMesh);
+    this.headMesh = addSilPart(headGeo, this.silhouetteRoot, 0, 68, 0);
 
     const barrelGeo = new THREE.CylinderGeometry(2.0, 2.4, 28, 10);
     barrelGeo.rotateX(Math.PI / 2);
     this.geometries.push(barrelGeo);
-    const barrel = new THREE.Mesh(barrelGeo, this.material);
-    barrel.position.set(6, -3.5, 14);
-    this.silhouetteAimPivot.add(barrel);
+    addSilPart(barrelGeo, this.silhouetteAimPivot, 6, -3.5, 14);
 
     const visorGeo = new THREE.ConeGeometry(3.2, 9, 8);
     visorGeo.rotateX(Math.PI / 2);
     this.geometries.push(visorGeo);
-    const visor = new THREE.Mesh(visorGeo, this.material);
-    visor.position.set(0, 0, 10);
-    this.silhouetteAimPivot.add(visor);
+    addSilPart(visorGeo, this.silhouetteAimPivot, 0, 0, 10);
     this.silhouetteRoot.add(this.silhouetteAimPivot);
 
     this.root.add(this.silhouetteRoot);
@@ -503,44 +682,102 @@ export class GhostPlayer {
     this.unusualAuras = [];
   }
 
+  getChamsMode(): GhostChamsMode {
+    return this.chamsMode;
+  }
+
   private isStandardMode(): boolean {
-    return this.chamsMode === 'standard';
+    return this.chamsStyleIndex === 0;
   }
 
   private isXRayMode(): boolean {
-    return this.chamsMode === 'xray' || this.chamsMode === 'xray-glow';
+    return this.chamsXRayFlag;
   }
 
   private isFlatGlowMode(): boolean {
-    return this.chamsMode === 'flat-glow' || this.chamsMode === 'xray-glow';
+    return this.chamsStyleIndex === 4;
+  }
+
+  private getEffectiveXRayColor(out: THREE.Color): THREE.Color {
+    if (this.hasXRayColorOverride) {
+      return out.copy(this.chamsXRayColorBuf);
+    }
+    return out.setHex(this.colorHex);
   }
 
   setColor(colorHex: number): void {
     if (this.colorHex === colorHex) return;
     this.colorHex = colorHex;
-    const col = new THREE.Color(colorHex);
-    this.material.uniforms.uColor.value.copy(col);
-    this.ringMat.color.copy(col);
-    this.forEachTf2Material((m) => {
-      if (m.uniforms.uColor) m.uniforms.uColor.value.copy(col);
+    _tmpCol.setHex(colorHex);
+    this.material.uniforms.uColor.value.copy(_tmpCol);
+    this.ringMat.color.copy(_tmpCol);
+    this.forEachTf2PrimaryMaterial((m) => {
+      if (m.uniforms.uColor) m.uniforms.uColor.value.copy(_tmpCol);
     });
+    if (!this.hasXRayColorOverride) {
+      this.forEachXRayMaterial((m) => {
+        if (m.uniforms.uColor) m.uniforms.uColor.value.copy(_tmpCol);
+      });
+    }
   }
 
   setChamsConfig(cfg: GhostChamsConfig): void {
     this.chamsMode = cfg.mode;
+    this.chamsStyleIndex = getChamsShaderIndex(cfg.mode);
     this.chamsTint = Math.max(0, Math.min(1, cfg.tintStrength));
     this.chamsRimGlow = Math.max(0, Math.min(1.5, cfg.rimGlow));
     this.ghostScale = Math.max(0.75, Math.min(2.0, cfg.scale));
+    this.chamsXRayFlag = Boolean(cfg.xray) || modeImpliesXRay(cfg.mode);
+
+    this.chamsAnimSpeed =
+      cfg.animSpeed !== undefined && Number.isFinite(cfg.animSpeed)
+        ? Math.max(0, Math.min(3, cfg.animSpeed))
+        : DEFAULT_CHAMS_ANIM_SPEED;
+    this.chamsPatternScale =
+      cfg.patternScale !== undefined && Number.isFinite(cfg.patternScale)
+        ? Math.max(0.5, Math.min(2.5, cfg.patternScale))
+        : DEFAULT_CHAMS_PATTERN_SCALE;
+    this.chamsXRayOpacity =
+      cfg.xrayOpacity !== undefined && Number.isFinite(cfg.xrayOpacity)
+        ? Math.max(0.15, Math.min(1.0, cfg.xrayOpacity))
+        : DEFAULT_CHAMS_XRAY_OPACITY;
+
+    const secHex =
+      typeof cfg.secondaryColor === 'string' && cfg.secondaryColor.trim()
+        ? cfg.secondaryColor.trim()
+        : DEFAULT_CHAMS_COLOR2;
+    try {
+      this.chamsSecondaryColor.set(secHex);
+    } catch {
+      this.chamsSecondaryColor.set(DEFAULT_CHAMS_COLOR2);
+    }
+
+    const xrHex = typeof cfg.xrayColor === 'string' ? cfg.xrayColor.trim() : '';
+    if (xrHex) {
+      try {
+        this.chamsXRayColorBuf.set(xrHex);
+        this.hasXRayColorOverride = true;
+      } catch {
+        this.hasXRayColorOverride = false;
+      }
+    } else {
+      this.hasXRayColorOverride = false;
+    }
 
     const wantStandard = this.isStandardMode();
     const wantXRay = this.isXRayMode();
     const wantFlat = this.isFlatGlowMode();
     const meshOrder = wantStandard ? 0 : 9;
 
-    this.forEachTf2Material((m) => {
+    // Update all primary TF2 materials (zero shader recompiles when switching stylized modes!)
+    this.forEachTf2PrimaryMaterial((m) => {
+      if (m.uniforms.uChamsStyle) m.uniforms.uChamsStyle.value = this.chamsStyleIndex;
       if (m.uniforms.uTintStrength) m.uniforms.uTintStrength.value = this.chamsTint;
       if (m.uniforms.uRimGlow) m.uniforms.uRimGlow.value = this.chamsRimGlow;
       if (m.uniforms.uFlatChams) m.uniforms.uFlatChams.value = wantFlat ? 1.0 : 0.0;
+      if (m.uniforms.uColor2) m.uniforms.uColor2.value.copy(this.chamsSecondaryColor);
+      if (m.uniforms.uAnimSpeed) m.uniforms.uAnimSpeed.value = this.chamsAnimSpeed;
+      if (m.uniforms.uPatternScale) m.uniforms.uPatternScale.value = this.chamsPatternScale;
       if (m.uniforms.uStandardMode) {
         m.uniforms.uStandardMode.value = wantStandard ? 1.0 : 0.0;
         const vmtTrans = Boolean(m.userData.vmtTranslucent);
@@ -561,9 +798,36 @@ export class GhostPlayer {
       }
     });
 
+    // Update Classic Silhouette primary shader uniforms
+    this.material.uniforms.uChamsStyle.value = this.chamsStyleIndex;
+    this.material.uniforms.uTintStrength.value = this.chamsTint;
+    this.material.uniforms.uRimGlow.value = this.chamsRimGlow;
+    this.material.uniforms.uColor2.value.copy(this.chamsSecondaryColor);
+    this.material.uniforms.uAnimSpeed.value = this.chamsAnimSpeed;
+    this.material.uniforms.uPatternScale.value = this.chamsPatternScale;
+    this.material.uniforms.uModelScale.value = this.ghostScale;
+    const silTrans = !wantStandard;
+    if (this.material.transparent !== silTrans) {
+      this.material.transparent = silTrans;
+      this.material.needsUpdate = true;
+    }
+    this.silhouetteXRayMat.uniforms.uModelScale.value = this.ghostScale;
+
+    // Update all behind-wall X-Ray passes (TF2 body, weapon, cosmetics + Classic Silhouette)
+    const activeXRayCol = this.getEffectiveXRayColor(_tmpCol);
+    this.forEachXRayMaterial((m) => {
+      if (m.uniforms.uColor) m.uniforms.uColor.value.copy(activeXRayCol);
+      if (m.uniforms.uXRayOpacity) m.uniforms.uXRayOpacity.value = this.chamsXRayOpacity;
+      if (m.uniforms.uRimGlow) m.uniforms.uRimGlow.value = this.chamsRimGlow;
+      if (m.uniforms.uAnimSpeed) m.uniforms.uAnimSpeed.value = this.chamsAnimSpeed;
+    });
+
     if (this.tf2BodyMesh) this.tf2BodyMesh.renderOrder = meshOrder;
     if (this.weaponAttach) this.weaponAttach.mesh.renderOrder = meshOrder;
     for (const c of this.cosmeticAttaches) c.mesh.renderOrder = meshOrder;
+    for (let i = 0; i < this.silhouettePrimaryMeshes.length; i++) {
+      this.silhouettePrimaryMeshes[i].renderOrder = meshOrder;
+    }
 
     if (this.tf2BodyXRayMesh) this.tf2BodyXRayMesh.visible = wantXRay;
     if (this.weaponAttach) this.weaponAttach.xrayMesh.visible = wantXRay;
@@ -571,15 +835,14 @@ export class GhostPlayer {
       c.mesh.visible = this.showCosmetics;
       c.xrayMesh.visible = this.showCosmetics && wantXRay;
     }
-
-    // Also allow silhouette & foot ring to see through walls in X-Ray mode; hide ring in Standard TF2 mode
-    const silDepth = !wantXRay;
-    if (this.material.depthTest !== silDepth) {
-      this.material.depthTest = silDepth;
-      this.material.needsUpdate = true;
+    for (let i = 0; i < this.silhouetteXRayMeshes.length; i++) {
+      this.silhouetteXRayMeshes[i].visible = wantXRay;
     }
-    if (this.ringMat.depthTest !== silDepth) {
-      this.ringMat.depthTest = silDepth;
+
+    // Foot ring halo: visible through walls in X-Ray mode; hidden in Standard TF2 mode
+    const ringDepth = !wantXRay;
+    if (this.ringMat.depthTest !== ringDepth) {
+      this.ringMat.depthTest = ringDepth;
       this.ringMat.needsUpdate = true;
     }
     this.ringMesh.visible = !wantStandard;
@@ -604,7 +867,16 @@ export class GhostPlayer {
       this.isFlatGlowMode(),
       isStd,
       this.sharedLighting,
+      {
+        chamsStyleIndex: this.chamsStyleIndex,
+        animSpeed: this.chamsAnimSpeed,
+        patternScale: this.chamsPatternScale,
+      },
     );
+    for (let i = 0; i < materials.length; i++) {
+      materials[i].uniforms.uColor2.value.copy(this.chamsSecondaryColor);
+      materials[i].uniforms.uTime.value = this.lastElapsed;
+    }
     const mesh = new THREE.Mesh(model.geometry, materials);
     mesh.frustumCulled = false;
     mesh.renderOrder = isStd ? 0 : 9;
@@ -621,7 +893,11 @@ export class GhostPlayer {
       model.hasSkin,
       this.chamsRimGlow,
       hasDoubleSided,
+      this.chamsXRayOpacity,
+      this.chamsAnimSpeed,
     );
+    xrayMat.uniforms.uColor.value.copy(this.getEffectiveXRayColor(_tmpCol));
+    xrayMat.uniforms.uTime.value = this.lastElapsed;
     const xrayMesh = new THREE.Mesh(model.geometry, xrayMat);
     xrayMesh.frustumCulled = false;
     xrayMesh.renderOrder = 8;
@@ -776,7 +1052,16 @@ export class GhostPlayer {
         this.isFlatGlowMode(),
         isStd,
         this.sharedLighting,
+        {
+          chamsStyleIndex: this.chamsStyleIndex,
+          animSpeed: this.chamsAnimSpeed,
+          patternScale: this.chamsPatternScale,
+        },
       );
+      for (let i = 0; i < this.tf2BodyMats.length; i++) {
+        this.tf2BodyMats[i].uniforms.uColor2.value.copy(this.chamsSecondaryColor);
+        this.tf2BodyMats[i].uniforms.uTime.value = this.lastElapsed;
+      }
       this.tf2BodyMesh = new THREE.Mesh(geo, this.tf2BodyMats);
       this.tf2BodyMesh.frustumCulled = false;
       this.tf2BodyMesh.renderOrder = isStd ? 0 : 9;
@@ -790,7 +1075,12 @@ export class GhostPlayer {
         this.playerSkinMatrices,
         useSkin,
         this.chamsRimGlow,
+        false,
+        this.chamsXRayOpacity,
+        this.chamsAnimSpeed,
       );
+      this.tf2BodyXRayMat.uniforms.uColor.value.copy(this.getEffectiveXRayColor(_tmpCol));
+      this.tf2BodyXRayMat.uniforms.uTime.value = this.lastElapsed;
       this.tf2BodyXRayMesh = new THREE.Mesh(geo, this.tf2BodyXRayMat);
       this.tf2BodyXRayMesh.frustumCulled = false;
       this.tf2BodyXRayMesh.renderOrder = 8;
@@ -830,19 +1120,59 @@ export class GhostPlayer {
     this.silhouetteRoot.visible = !showTf2;
   }
 
-  private forEachTf2Material(fn: (m: THREE.ShaderMaterial) => void): void {
+  private forEachTf2PrimaryMaterial(fn: (m: THREE.ShaderMaterial) => void): void {
     for (let i = 0; i < this.tf2BodyMats.length; i++) fn(this.tf2BodyMats[i]);
-    if (this.tf2BodyXRayMat) fn(this.tf2BodyXRayMat);
     if (this.weaponAttach) {
       for (let i = 0; i < this.weaponAttach.materials.length; i++) {
         fn(this.weaponAttach.materials[i]);
       }
-      fn(this.weaponAttach.xrayMat);
     }
     for (let c = 0; c < this.cosmeticAttaches.length; c++) {
       const mats = this.cosmeticAttaches[c].materials;
       for (let i = 0; i < mats.length; i++) fn(mats[i]);
+    }
+  }
+
+  private forEachXRayMaterial(fn: (m: THREE.ShaderMaterial) => void): void {
+    fn(this.silhouetteXRayMat);
+    if (this.tf2BodyXRayMat) fn(this.tf2BodyXRayMat);
+    if (this.weaponAttach) fn(this.weaponAttach.xrayMat);
+    for (let c = 0; c < this.cosmeticAttaches.length; c++) {
       fn(this.cosmeticAttaches[c].xrayMat);
+    }
+  }
+
+  private forEachTf2Material(fn: (m: THREE.ShaderMaterial) => void): void {
+    this.forEachTf2PrimaryMaterial(fn);
+    if (this.tf2BodyXRayMat) fn(this.tf2BodyXRayMat);
+    if (this.weaponAttach) fn(this.weaponAttach.xrayMat);
+    for (let c = 0; c < this.cosmeticAttaches.length; c++) {
+      fn(this.cosmeticAttaches[c].xrayMat);
+    }
+  }
+
+  private updateMaterialTime(elapsedSeconds: number): void {
+    this.material.uniforms.uTime.value = elapsedSeconds;
+    this.silhouetteXRayMat.uniforms.uTime.value = elapsedSeconds;
+    for (let i = 0; i < this.tf2BodyMats.length; i++) {
+      this.tf2BodyMats[i].uniforms.uTime.value = elapsedSeconds;
+    }
+    if (this.tf2BodyXRayMat) {
+      this.tf2BodyXRayMat.uniforms.uTime.value = elapsedSeconds;
+    }
+    if (this.weaponAttach) {
+      const wmats = this.weaponAttach.materials;
+      for (let i = 0; i < wmats.length; i++) {
+        wmats[i].uniforms.uTime.value = elapsedSeconds;
+      }
+      this.weaponAttach.xrayMat.uniforms.uTime.value = elapsedSeconds;
+    }
+    for (let c = 0; c < this.cosmeticAttaches.length; c++) {
+      const ca = this.cosmeticAttaches[c];
+      for (let i = 0; i < ca.materials.length; i++) {
+        ca.materials[i].uniforms.uTime.value = elapsedSeconds;
+      }
+      ca.xrayMat.uniforms.uTime.value = elapsedSeconds;
     }
   }
 
@@ -852,6 +1182,8 @@ export class GhostPlayer {
     this.currentFadeFar = far;
     this.material.uniforms.uFadeNear.value = near;
     this.material.uniforms.uFadeFar.value = far;
+    this.silhouetteXRayMat.uniforms.uFadeNear.value = near;
+    this.silhouetteXRayMat.uniforms.uFadeFar.value = far;
     this.forEachTf2Material((m) => {
       m.uniforms.uFadeNear.value = near;
       m.uniforms.uFadeFar.value = far;
@@ -861,6 +1193,7 @@ export class GhostPlayer {
   setOpacity(opacity: number): void {
     this.currentOpacity = opacity;
     this.material.uniforms.uOpacity.value = opacity;
+    this.silhouetteXRayMat.uniforms.uOpacity.value = opacity;
     this.ringMat.opacity = 0.48 * opacity;
     this.forEachTf2Material((m) => {
       m.uniforms.uOpacity.value = opacity;
@@ -1041,10 +1374,7 @@ export class GhostPlayer {
     this.lastElapsed = elapsedSeconds;
 
     this.root.visible = true;
-    this.material.uniforms.uTime.value = elapsedSeconds;
-    this.forEachTf2Material((m) => {
-      m.uniforms.uTime.value = elapsedSeconds;
-    });
+    this.updateMaterialTime(elapsedSeconds);
 
     if (this.modelStyle === 'tf2') {
       if (this.weaponAppearance) this.weaponSurface?.update(this.weaponAppearance, state.demoTick/tickRate, this.useBluSkin, this.currentOpacity);
@@ -1060,6 +1390,8 @@ export class GhostPlayer {
 
     sourceToThree(state.originX, state.originY, state.originZ, _posThree);
     this.root.position.copy(_posThree);
+    this.material.uniforms.uRootPos.value.copy(_posThree);
+    this.silhouetteXRayMat.uniforms.uRootPos.value.copy(_posThree);
 
     const ducking =
       (state.flags & FLAG_DUCKING) !== 0 ||
@@ -1116,6 +1448,7 @@ export class GhostPlayer {
     this.disposed = true;
     for (const g of this.geometries) g.dispose();
     this.material.dispose();
+    this.silhouetteXRayMat.dispose();
     this.ringMat.dispose();
     this.weaponSurface?.dispose();
     if (this.tf2BodyGeometry) this.tf2BodyGeometry.dispose();

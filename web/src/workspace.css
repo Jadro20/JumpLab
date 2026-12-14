@@ -340,6 +340,158 @@ button.library-row:hover, .library-all:hover { background: #22242b; }
 .settings-results button[data-selected=true] { background: #31291e; }
 .settings-results button[data-selected=true] strong { color: #ffc05c; }
 
+/* Chams Studio gallery & swatches */
+.chams-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 7px;
+  border: 1px solid #2b2d34;
+  background: #0e0f13;
+}
+.chams-filter-bar button {
+  flex: 1 1 auto;
+  min-height: 22px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 560;
+  color: #a9aeb9;
+  transition: background 120ms ease, color 120ms ease;
+}
+.chams-filter-bar button:hover {
+  background: #23252c;
+  color: #f3f4f6;
+  filter: none;
+}
+.chams-filter-bar button[aria-pressed=true] {
+  background: #3a2c19;
+  color: #ffc260;
+}
+.chams-gallery {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.chams-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px;
+  min-height: 0;
+  border-radius: 8px;
+  border: 1px solid #2e3038;
+  background: #14151a;
+  color: #cfd2da;
+  text-align: left;
+  transition: border-color 120ms ease, transform 120ms ease, background 120ms ease, box-shadow 120ms ease;
+}
+.chams-card:hover {
+  border-color: #555866;
+  background: #1c1e25;
+  transform: translateY(-1px);
+  filter: none;
+}
+.chams-card[aria-checked=true] {
+  border-color: #ffb02e;
+  background: #241e16;
+  color: #fff5e1;
+  box-shadow: 0 0 0 1px #ffb02e66, 0 4px 12px #ffb02e20;
+}
+.chams-swatch {
+  position: relative;
+  width: 100%;
+  height: 28px;
+  border-radius: 5px;
+  overflow: hidden;
+  border: 1px solid #ffffff22;
+}
+.chams-swatch::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(155deg, #ffffff38 0%, transparent 46%, #00000042 100%);
+  pointer-events: none;
+}
+.chams-anim-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #67e8f9;
+  box-shadow: 0 0 6px #22d3ee, 0 0 0 1.5px #090a0ecc;
+}
+.chams-card-label {
+  display: block;
+  width: 100%;
+  padding: 0 2px 1px;
+  font-size: 10.5px;
+  font-weight: 580;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chams-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+.chams-preset-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 27px;
+  padding: 4px 7px;
+  border-radius: 7px;
+  border: 1px solid #2e3038;
+  background: #17181e;
+  color: #d4d7df;
+  font-size: 11px;
+  font-weight: 560;
+  text-align: left;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+.chams-preset-btn:hover {
+  border-color: #555866;
+  background: #21232b;
+  color: #ffffff;
+  filter: none;
+}
+.chams-preset-btn[data-active=true] {
+  border-color: #ffb02e;
+  background: #2b2216;
+  color: #ffd180;
+}
+.chams-preset-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  flex: none;
+  border: 1px solid #ffffff38;
+  box-shadow: 0 0 6px #00000066;
+}
+.chams-accent-dot {
+  width: 18px;
+  height: 18px;
+  min-height: 18px;
+  border-radius: 999px;
+  border: 1.5px solid #3f414b;
+  transition: transform 110ms ease, border-color 110ms ease;
+}
+.chams-accent-dot:hover {
+  transform: scale(1.12);
+  filter: none;
+}
+.chams-accent-dot[aria-pressed=true] {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 1.5px #ffb02e;
+}
+
 /* The dock takes room from the HUD even on wide screens. Fit the actual pane. */
 .dual-hud-pane { container: dual-pane / inline-size; }
 @container dual-pane (max-width: 460px) {

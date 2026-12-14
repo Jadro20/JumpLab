@@ -11,6 +11,7 @@ import {
 } from './DroneCamera';
 import { crossedDoors } from './ReplayDoors';
 import { directRace, type DroneV4Settings, type RaceEntry } from './DroneRace';
+import { isV4Foliage } from './DroneMotion';
 
 export type DroneWorkerRequest =
   | {
@@ -50,6 +51,7 @@ export type DroneWorkerResponse =
 let currentMapName: string | null = null;
 let currentCollider: BspCollider | null = null;
 let doorSource: BspColliderBuildInput | undefined;
+const filteredColliderCache = new Map<string, BspCollider>();
 
 self.onmessage = (ev: MessageEvent<DroneWorkerRequest>) => {
   const msg = ev.data;
@@ -60,7 +62,9 @@ self.onmessage = (ev: MessageEvent<DroneWorkerRequest>) => {
       const buildMs = performance.now() - t0;
       currentMapName = msg.mapName;
       currentCollider = collider;
-      doorSource = msg.input.meshGroups.some(g => g.door !== undefined) ? msg.input : undefined;
+      doorSource = msg.input.meshGroups.some(g => g.door !== undefined) ||
+        msg.input.materials.some(isV4Foliage) ? msg.input : undefined;
+      filteredColliderCache.clear();
 
       // Structured-clone (do not transfer) so the worker keeps its own collider for planning
       const resp: DroneWorkerResponse = {
@@ -82,13 +86,27 @@ self.onmessage = (ev: MessageEvent<DroneWorkerRequest>) => {
       }
       let collider = currentCollider;
       const source = doorSource;
-      const openDoors = (msg.config.version === 'v3' || msg.config.version === 'v4') && source
+      const v4 = msg.config.version === 'v4';
+      const openDoors = (msg.config.version === 'v3' || v4) && source
         ? msg.race
           ? [...new Set(msg.race.entries.flatMap(r => crossedDoors(source, r.track)))]
           : crossedDoors(source, msg.trackInput)
         : [];
-      if (doorSource && openDoors.length) {
-        collider = BspCollider.build({...doorSource, meshGroups: doorSource.meshGroups.filter(g=>g.door === undefined || !openDoors.includes(g.door))});
+      openDoors.sort((a, b) => a - b);
+      if (source && (openDoors.length || (v4 && source.materials.some(isV4Foliage)))) {
+        const key = `${currentMapName}|${v4 ? 1 : 0}|${openDoors.join(',')}`;
+        let cached = filteredColliderCache.get(key);
+        if (!cached) {
+          cached = BspCollider.build({ ...source, meshGroups: source.meshGroups.filter(g =>
+            (g.door === undefined || !openDoors.includes(g.door)) &&
+            (!v4 || !isV4Foliage(source.materials[g.materialId]))) });
+          if (filteredColliderCache.size >= 6) {
+            const oldest = filteredColliderCache.keys().next().value;
+            if (oldest !== undefined) filteredColliderCache.delete(oldest);
+          }
+          filteredColliderCache.set(key, cached);
+        }
+        collider = cached;
       }
       const start = performance.now();
       const race = msg.race && directRace(msg.race.entries, msg.race.options, collider);

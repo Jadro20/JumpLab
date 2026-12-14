@@ -32,6 +32,7 @@ import {
 } from '../engine/DroneCamera';
 import { DroneSections, DroneV3Overrides } from '../engine/DroneV3';
 import { DEFAULT_DRONE_V4, raceFrameAt, type DroneV4Settings, type RaceEntry } from '../engine/DroneRace';
+import { sampleV4Motion } from '../engine/DroneMotion';
 import { frameDronePlayer, widenForPartner } from '../engine/DroneFraming';
 import type { DroneWorkerRequest, DroneWorkerResponse } from '../engine/droneWorker';
 import { ClockStateSnapshot, MasterTickClock, MAX_RUN_SLOTS } from '../engine/MasterClock';
@@ -75,6 +76,14 @@ import {
   MAX_DYNAMIC_LIGHTS,
 } from '../render/DynamicLights';
 import {
+  DEFAULT_CHAMS_ANIM_SPEED,
+  DEFAULT_CHAMS_COLOR2,
+  DEFAULT_CHAMS_PATTERN_SCALE,
+  DEFAULT_CHAMS_XRAY_OPACITY,
+  modeImpliesXRay,
+} from '../render/ChamsStyles';
+import {
+  GhostChamsConfig,
   GhostChamsMode,
   GhostModelStyle,
   GhostPlayer,
@@ -104,14 +113,7 @@ export type ViewMode = 'dual-pov' | 'pov-ghost' | 'shared-world';
 export type DualLayout = 'side-by-side' | 'stacked' | 'single-a' | 'single-b';
 export type AspectPreset = 'fill' | '16:9' | '21:9';
 export type SharedCameraMode = 'freecam' | 'chase' | 'drone';
-export type SlotModelOverride =
-  | 'global'
-  | 'standard'
-  | 'normal'
-  | 'xray'
-  | 'flat-glow'
-  | 'xray-glow'
-  | 'silhouette';
+export type SlotModelOverride = 'global' | GhostChamsMode | 'silhouette';
 
 export const SLOT_LETTERS: string[] = Array.from({ length: MAX_RUN_SLOTS }, (_, i) =>
   String.fromCharCode(65 + i),
@@ -158,8 +160,20 @@ export interface ViewerSettings extends WeaponAppearance {
   ghostProjectileOpacity: number;
   /** Keep the current Reference Player (REF) as Standard TF2 while other runners render as Ghosts */
   refStandardModel: boolean;
-  /** Player chams mode (standard opaque TF2, ghost tint, two-pass X-Ray, flat glow, X-Ray + glow) */
+  /** Player chams mode (Standard TF2, Ghost Tint, or any of the 18 stylized Chams Studio shaders) */
   ghostChamsMode: GhostChamsMode;
+  /** See-through-walls X-Ray pass enabled for ANY chams style */
+  ghostChamsXRay: boolean;
+  /** Secondary accent hex color used by dual-tone & animated chams styles */
+  ghostChamsColor2: string;
+  /** Animation speed multiplier for animated chams styles (0.0..3.0) */
+  ghostChamsAnimSpeed: number;
+  /** Pattern scale/density multiplier for patterned chams styles (0.5..2.5) */
+  ghostChamsPatternScale: number;
+  /** Behind-walls X-Ray silhouette opacity multiplier (0.15..1.0) */
+  ghostChamsXRayOpacity: number;
+  /** Optional separate hex color for behind-walls X-Ray silhouette ('' = match runner color) */
+  ghostChamsXRayColor: string;
   /** Authentic TF2 player team skin (`blu`, `red`, or alternating `versus` BLU vs RED) */
   tf2TeamSkin: Tf2TeamSkin;
   /** Slot color tint blend on TF2 player models (0.0..1.0) */
@@ -446,6 +460,12 @@ export class DualPovRenderer {
     ghostProjectileOpacity: 0.45,
     refStandardModel: true,
     ghostChamsMode: 'normal',
+    ghostChamsXRay: false,
+    ghostChamsColor2: DEFAULT_CHAMS_COLOR2,
+    ghostChamsAnimSpeed: DEFAULT_CHAMS_ANIM_SPEED,
+    ghostChamsPatternScale: DEFAULT_CHAMS_PATTERN_SCALE,
+    ghostChamsXRayOpacity: DEFAULT_CHAMS_XRAY_OPACITY,
+    ghostChamsXRayColor: '',
     tf2TeamSkin: 'blu',
     ghostTintStrength: 0.28,
     ghostRimGlow: 0.72,
@@ -778,6 +798,7 @@ export class DualPovRenderer {
       preset: this.settings.dronePreset,
       sections: this.settings.droneVersion === 'v3' && activeRun ? this.settings.droneSections[activeRun] : undefined,
       version: this.settings.droneVersion,
+      motion: this.settings.droneV4.motion,
       v3Tuning: this.settings.droneVersion === 'v3' ? this.settings.droneV3Overrides[this.settings.dronePreset] : undefined,
       distanceScale: this.settings.droneDistanceScale,
       dynamicFov: this.settings.droneDynamicFov,
@@ -795,7 +816,7 @@ export class DualPovRenderer {
       const roster = this.getRaceRoster();
       if (roster.slots.length > 1) subject = roster.key;
     }
-    const tuning = this.leaderMode ? JSON.stringify(s.droneV4) : this.v3TuningKey;
+    const tuning = this.leaderMode ? JSON.stringify(s.droneV4) : s.droneVersion === 'v4' ? s.droneV4.motion : this.v3TuningKey;
     return `${mapName}|${subject}|${s.droneVersion}|${s.dronePreset}|${s.droneDistanceScale.toFixed(2)}|${s.droneDynamicFov ? 1 : 0}|${Math.round(s.fovDesired)}${tuning}${s.droneVersion === 'v3' ? this.sectionKeys.get(track.metadata.runId) ?? '' : ''}`;
   }
 
@@ -839,45 +860,77 @@ export class DualPovRenderer {
     return solved;
   }
 
+  private getLoadedSlotCount(): number {
+    let count = 0;
+    for (let i = 0; i < this.slots.length; i++) {
+      if (this.slots[i].track) count++;
+    }
+    return count;
+  }
+
   private resolveSlotModelConfig(slotIndex: number): {
     modelStyle: GhostModelStyle;
     chamsMode: GhostChamsMode;
+    xray: boolean;
   } {
     const ov = this.settings.slotModelOverrides[slotIndex] ?? 'global';
     if (ov === 'global') {
-      if (
+      const globalXRay =
+        this.settings.ghostChamsXRay || modeImpliesXRay(this.settings.ghostChamsMode);
+      const keepRefStandard =
         this.settings.refStandardModel &&
-        this.settings.ghostChamsMode === 'normal' &&
-        slotIndex === this.getEffectiveRefSlot()
-      ) {
+        this.settings.ghostChamsMode !== 'standard' &&
+        slotIndex === this.getEffectiveRefSlot() &&
+        (this.settings.ghostChamsMode === 'normal' || this.getLoadedSlotCount() > 1);
+      if (keepRefStandard) {
         return {
-          modelStyle: this.settings.ghostModelStyle,
+          modelStyle: 'tf2',
           chamsMode: 'standard',
+          xray: globalXRay,
         };
       }
       return {
         modelStyle: this.settings.ghostModelStyle,
         chamsMode: this.settings.ghostChamsMode,
+        xray: globalXRay,
       };
     }
     if (ov === 'silhouette') {
-      return { modelStyle: 'silhouette', chamsMode: 'normal' };
+      return {
+        modelStyle: 'silhouette',
+        chamsMode: 'normal',
+        xray: this.settings.ghostChamsXRay,
+      };
     }
-    return { modelStyle: 'tf2', chamsMode: ov };
+    return {
+      modelStyle: 'tf2',
+      chamsMode: ov,
+      xray: this.settings.ghostChamsXRay || modeImpliesXRay(ov),
+    };
+  }
+
+  private buildSlotChamsConfig(chamsMode: GhostChamsMode, xray: boolean): GhostChamsConfig {
+    return {
+      mode: chamsMode,
+      tintStrength: this.settings.ghostTintStrength,
+      rimGlow: this.settings.ghostRimGlow,
+      scale: this.settings.ghostScale,
+      xray,
+      secondaryColor: this.settings.ghostChamsColor2,
+      animSpeed: this.settings.ghostChamsAnimSpeed,
+      patternScale: this.settings.ghostChamsPatternScale,
+      xrayOpacity: this.settings.ghostChamsXRayOpacity,
+      xrayColor: this.settings.ghostChamsXRayColor || null,
+    };
   }
 
   private refreshAllSlotModelStyles(): void {
     for (let i = 0; i < this.slots.length; i++) {
       const slot = this.slots[i];
       if (!slot.track) continue;
-      const { modelStyle, chamsMode } = this.resolveSlotModelConfig(i);
+      const { modelStyle, chamsMode, xray } = this.resolveSlotModelConfig(i);
       slot.ghost.setModelStyle(modelStyle);
-      slot.ghost.setChamsConfig({
-        mode: chamsMode,
-        tintStrength: this.settings.ghostTintStrength,
-        rimGlow: this.settings.ghostRimGlow,
-        scale: this.settings.ghostScale,
-      });
+      slot.ghost.setChamsConfig(this.buildSlotChamsConfig(chamsMode, xray));
       slot.proj.setStandardStyle(chamsMode === 'standard');
     }
   }
@@ -1894,7 +1947,7 @@ export class DualPovRenderer {
           : this.settings.tf2TeamSkin === 'red'
             ? false
             : i % 2 === 0;
-      const { modelStyle, chamsMode } = this.resolveSlotModelConfig(i);
+      const { modelStyle, chamsMode, xray } = this.resolveSlotModelConfig(i);
       const isStandardTf2 = chamsMode === 'standard';
       slot.ghost.setColor(numCol);
       slot.ghost.weaponAppearance = this.settings;
@@ -1911,12 +1964,7 @@ export class DualPovRenderer {
       slot.ghost.setModelStyle(modelStyle);
       slot.ghost.setCosmeticsEnabled(this.settings.showCosmetics);
       slot.ghost.setUnusualsEnabled(this.settings.showUnusuals);
-      slot.ghost.setChamsConfig({
-        mode: chamsMode,
-        tintStrength: this.settings.ghostTintStrength,
-        rimGlow: this.settings.ghostRimGlow,
-        scale: this.settings.ghostScale,
-      });
+      slot.ghost.setChamsConfig(this.buildSlotChamsConfig(chamsMode, xray));
       slot.proj.setColor(numCol);
       slot.proj.setTeamSkin(useBlu);
       slot.proj.setStandardStyle(isStandardTf2);
@@ -2101,19 +2149,14 @@ export class DualPovRenderer {
           : this.settings.tf2TeamSkin === 'red'
             ? false
             : slotIndex % 2 === 0;
-      const { modelStyle, chamsMode } = this.resolveSlotModelConfig(slotIndex);
+      const { modelStyle, chamsMode, xray } = this.resolveSlotModelConfig(slotIndex);
       slot.ghost.setColor(color);
       slot.ghost.setTeamSkin(useBlu);
       slot.ghost.setModelStyle(modelStyle);
       slot.ghost.setCosmeticsEnabled(this.settings.showCosmetics);
       slot.ghost.setUnusualsEnabled(this.settings.showUnusuals);
       slot.ghost.setOpacity(this.settings.ghostOpacity);
-      slot.ghost.setChamsConfig({
-        mode: chamsMode,
-        tintStrength: this.settings.ghostTintStrength,
-        rimGlow: this.settings.ghostRimGlow,
-        scale: this.settings.ghostScale,
-      });
+      slot.ghost.setChamsConfig(this.buildSlotChamsConfig(chamsMode, xray));
       slot.proj.setColor(color);
       slot.proj.setTeamSkin(useBlu);
       slot.proj.setStandardStyle(chamsMode === 'standard');
@@ -2426,6 +2469,7 @@ export class DualPovRenderer {
         if (this.settings.viewMode === 'shared-world' && this.settings.sharedCameraMode === 'drone' &&
           (i === droneFocus || this.leaderMode)) {
           slot.track.stabilizeDroneOrigin(demoTick, slot.sample);
+          if (this.settings.droneVersion === 'v4') sampleV4Motion(extractDroneTrackInput(slot.track), demoTick, slot.sample);
         }
         slot.ghost.update(slot.sample, this.elapsedSeconds, tickRate);
 

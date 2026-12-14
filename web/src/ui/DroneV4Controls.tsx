@@ -4,9 +4,18 @@ import type { ViewerSettings } from '../modes/DualPovRenderer';
 
 const fields = [
   ['holdSec', 'Confirm lead', 0, 1.5, 0.05],
+  ['minShotSec', 'Minimum shot', 0, 4, 0.25],
   ['gapSec', 'Max pace gap', 0.05, 2, 0.05],
   ['separation', 'Max distance', 64, 640, 4],
 ] as const;
+
+type SliderDraft = Pick<DroneV4Settings, typeof fields[number][0]>;
+const pickDraft = (v: DroneV4Settings): SliderDraft => ({
+  holdSec: v.holdSec,
+  minShotSec: v.minShotSec,
+  gapSec: v.gapSec,
+  separation: v.separation,
+});
 
 export function DroneV4Controls({ settings, onChange, runner, partner, solo }: {
   settings: ViewerSettings;
@@ -17,8 +26,15 @@ export function DroneV4Controls({ settings, onChange, runner, partner, solo }: {
 }) {
   const value = settings.droneV4;
   const leader = value.mode === 'leader';
-  const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
+  const [draft, setDraft] = useState<SliderDraft>(() => pickDraft(value));
+  useEffect(() => {
+    setDraft({
+      holdSec: value.holdSec,
+      minShotSec: value.minShotSec,
+      gapSec: value.gapSec,
+      separation: value.separation,
+    });
+  }, [value.holdSec, value.minShotSec, value.gapSec, value.separation]);
   const apply = (patch: Partial<DroneV4Settings>) => onChange({ droneV4: { ...value, ...patch } });
   return (
     <div className="col-span-2 min-w-0 space-y-1.5 rounded-md border border-zinc-800 bg-zinc-900/80 p-2 text-[11px] text-zinc-200">
@@ -44,12 +60,23 @@ export function DroneV4Controls({ settings, onChange, runner, partner, solo }: {
           Frame two close runners
         </label>
       </> : <p className="text-[10px] leading-snug text-zinc-400">Use a runner’s Drone button to follow only them.</p>}
+      <label className="flex items-center justify-between gap-1">
+        Motion
+        <select aria-label="Drone motion" value={value.motion}
+          className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-100"
+          onChange={event => apply({ motion: event.target.value as DroneV4Settings['motion'] })}>
+          <option value="responsive">Responsive</option>
+          <option value="steady">Steady (default)</option>
+          <option value="glide">Glide</option>
+        </select>
+      </label>
       <details>
-        <summary className="cursor-pointer text-cyan-300">{leader ? 'Race settings & path' : 'Path preview'}</summary>
+        <summary className="cursor-pointer text-cyan-300">{leader ? 'Race settings & path' : 'Motion & path'}</summary>
+        <p className="mt-1 text-[10px] leading-snug text-zinc-400">Glide eases turns and zoom over a longer stretch. Responsive stays closer to quick changes in direction. Recorded teleports still cut.</p>
         {leader && <div className="mt-1.5 space-y-2">
-          <p className="text-[10px] leading-snug text-zinc-400">Course position includes Sync Lab offsets. The camera waits for a stable lead and a clear handoff.</p>
+          <p className="text-[10px] leading-snug text-zinc-400">Confirm lead filters short passes. Minimum shot delays another switch after a handoff, except for falls, resets and finishes.</p>
           {fields.map(([key, title, min, max, step]) => (
-            (key === 'holdSec' || value.pair) && <label key={key} className="block">
+            (key === 'holdSec' || key === 'minShotSec' || value.pair) && <label key={key} className="block">
               <span className="flex justify-between"><span>{title}</span>
                 <span className="font-mono text-cyan-200">{key === 'separation' ? draft[key] + ' units' : draft[key].toFixed(2) + ' s'}</span>
               </span>
@@ -62,7 +89,7 @@ export function DroneV4Controls({ settings, onChange, runner, partner, solo }: {
             <button type="button" className="rounded bg-emerald-800 px-2 py-1 disabled:opacity-40"
               disabled={fields.every(([k]) => draft[k] === value[k])} onClick={() => apply(draft)}>Apply</button>
             <button type="button" className="rounded border border-zinc-700 px-2 py-1"
-              onClick={() => apply({ ...DEFAULT_DRONE_V4, mode: 'leader' })}>Restore race defaults</button>
+              onClick={() => { setDraft(pickDraft(DEFAULT_DRONE_V4)); apply({ ...DEFAULT_DRONE_V4, mode: 'leader' }); }}>Restore race defaults</button>
           </div>
         </div>}
         <label className="mt-2 flex cursor-pointer items-center gap-2">

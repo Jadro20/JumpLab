@@ -20,7 +20,9 @@ import type { DroneSection } from './DroneV3';
 import { repairDroneFlight } from './DroneFlightPath';
 import { distanceCost, DroneV3Tuning, resolveV3Tuning, V3_PLAYER_CLEARANCE, wallCost } from './DroneV3';
 import { bodyFrustumSlope, frameDronePlayer } from './DroneFraming';
-import { solveV4Aim } from './DroneAim';
+import { solveV4Aim, v4Angle } from './DroneAim';
+import { v4MotionTrack, v4WallCost, type DroneMotion } from './DroneMotion';
+import { matchRoomShots } from './DroneTransition';
 import type { RacePlan } from './DroneRace';
 import type { SyncCameraCue } from './RunAnalytics';
 
@@ -30,6 +32,7 @@ export type DroneVersion = 'v3' | 'v4';
 export interface DronePlanConfig {
   preset: DronePreset;
   version?: DroneVersion;
+  motion?: DroneMotion;
   v3Tuning?: DroneV3Tuning;
   sections?: DroneSection[];
   /** Scales base follow radius `r0` (0.5x .. 2.0x, default 1.0x). */
@@ -42,6 +45,7 @@ export interface DronePlanConfig {
 
 export interface DroneTrackInput {
   tickRate: number;
+  isPovDemo?: boolean;
   ticks: Int32Array;
   originX: Float32Array;
   originY: Float32Array;
@@ -91,6 +95,8 @@ export interface DroneTrackData {
   focus?: Int16Array;
   partner?: Int16Array;
   cutTimes?: Float64Array;
+  /** Per-tick travel within each room at a matched V4 transition. */
+  roomVelocity?: Record<number, [number, number, number]>;
   metrics: DronePlanMetrics;
 }
 
@@ -109,9 +115,14 @@ export function createDronePose(): DronePose {
   return { valid: false, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, fov: 90 };
 }
 
+const trackInputCache = new WeakMap<RunTrack, DroneTrackInput>();
+
 export function extractDroneTrackInput(track: RunTrack): DroneTrackInput {
-  return {
+  let cached = trackInputCache.get(track);
+  if (cached) return cached;
+  cached = {
     tickRate: track.metadata.tickRate || 200 / 3,
+    isPovDemo: track.metadata.isPovDemo,
     ticks: track.ticks,
     originX: track.originX,
     originY: track.originY,
@@ -123,6 +134,8 @@ export function extractDroneTrackInput(track: RunTrack): DroneTrackInput {
     viewOffsetZ: track.viewOffsetZ,
     flags: track.flags,
   };
+  trackInputCache.set(track, cached);
+  return cached;
 }
 
 interface PresetParams {
@@ -192,6 +205,7 @@ export function solveDroneTrack(
   const N = input.ticks.length;
   const tickRate = input.tickRate || 200 / 3;
   const v4 = cfg.version === 'v4';
+  if (v4 && !race) input = v4MotionTrack(input);
   const v3 = resolveV3Tuning(cfg.preset, cfg.v3Tuning);
   const scale = clamp(cfg.distanceScale, 0.5, 2);
   v3.near = Math.max(V3_PLAYER_CLEARANCE + 8, v3.near * scale);
@@ -964,7 +978,7 @@ export function solveDroneTrack(
         return 1e6 + ePref;
       }
 
-      const eClear = wallCost(clearance, shot);
+      const eClear = v4 ? v4WallCost(clearance, shot) : wallCost(clearance, shot);
 
       // 3. Hard Line-of-Sight to player torso
       if (!collider.hasLineOfSight(cx, cy, cz, tx, ty, tz, TRI_BLOCK_LOS)) {
@@ -1509,7 +1523,7 @@ export function solveDroneTrack(
       projectAllSamples(28, 32, false);
       wallConstrainedSmooth(0.05, 26);
 
-      repairDroneFlight(collider, seg.start, segX, segY, segZ, tX, tY, tZ, tSec, flightCuts, smoothEdges, v3, guide, v4, race?.frames);
+      repairDroneFlight(collider, seg.start, segX, segY, segZ, tX, tY, tZ, tSec, flightCuts, smoothEdges, v3, guide, v4, race?.frames, cfg.motion);
     }
 
     // Step 5: Compute unwrapped yaw, clamped pitch, banking roll, and dynamic speed FOV
@@ -1776,11 +1790,12 @@ export function solveDroneTrack(
       p99AngularVelDeg: 0, wallclimbTicks: totalWallclimbTicks, segmentCount: segments.length, solveMs: 0,
     },
   };
+  const matched = v4 && collider?.nodeCount ? matchRoomShots(plan, input, collider, race) : undefined;
   plan.pacedTicks = planFlightTiming(plan, tickRate, race);
   const measured = v4 ? solveV4Aim(plan, input, collider, race, tick => {
     evaluateDroneTrack(plan, tick, framingPose);
     return framingPose;
-  }) : plan;
+  }, cfg.motion, matched) : plan;
 
   // Quantitative quality metrics using REAL time deltas `tSec[i] - tSec[i-1]`
   // Evaluate the same body box and projection used for framing.
@@ -1885,7 +1900,8 @@ function planFlightTiming(plan: DroneTrackData, rate: number, race?: RacePlan): 
           Math.hypot(plan.x[i] - x, plan.y[i] - y, plan.z[i] - z);
         let gap = separation(r.originX[i], r.originZ[i] + (r.flags[i] & FLAG_DUCKING ? 32 : 44), -r.originY[i]);
         for (const other of race.frames[i].others) gap = Math.min(gap, separation(...other.to));
-        paceWeight[i * steps] = 0.45 + 0.55 * smoothstep(92, 130, gap);
+        // Avoid retiming the camera into a runner during a tight pass.
+        paceWeight[i * steps] = 0.12 + 0.88 * smoothstep(97, 166, gap);
       }
       for (let k = lo + 1; k <= hi; k++) {
         paceWeight[k] = Math.min(paceWeight[k], paceWeight[k - 1] + (time[k] - time[k - 1]) / (0.32 * rate));
@@ -1994,10 +2010,24 @@ export function evaluateDroneTrack(
     out.x = plan.x[pick];
     out.y = plan.y[pick];
     out.z = plan.z[pick];
+    const step = plan.roomVelocity?.[pick];
+    if (step) {
+      out.x += (demoTick - ticks[pick]) * step[0];
+      out.y += (demoTick - ticks[pick]) * step[1];
+      out.z += (demoTick - ticks[pick]) * step[2];
+    }
     out.yaw = plan.yaw[pick];
     out.pitch = plan.pitch[pick];
     out.roll = plan.roll[pick];
     out.fov = plan.fov[pick];
+    if (step) {
+      // Only orientation crosses a matched cut. The camera position always
+      // stays in the room selected by the recording's exact timestamp.
+      const before = i1 > 0 && plan.segId[i1 - 1] === plan.segId[i1] && !plan.flightCuts?.[i1] ? i1 - 1 : i1;
+      const after = i2 + 1 < N && plan.segId[i2 + 1] === plan.segId[i2] && !plan.flightCuts?.[i2 + 1] ? i2 + 1 : i2;
+      out.yaw = v4Angle(plan.yaw, ticks, before, i1, i2, after, alpha);
+      out.pitch = v4Angle(plan.pitch, ticks, before, i1, i2, after, alpha);
+    }
     return;
   }
 
@@ -2024,6 +2054,15 @@ export function evaluateDroneTrack(
   }
   const a = plan.paceSteps ? aimLo : i1, b = a + 1;
   const u = plan.paceSteps ? aimAlpha : alpha;
+  if (plan.paceSteps) {
+    const prev = a > 0 && (plan.segId[a - 1] === seg || plan.roomVelocity?.[a]) ? a - 1 : a;
+    const next = b + 1 < N && (plan.segId[b + 1] === seg || plan.roomVelocity?.[b]) ? b + 1 : b;
+    out.yaw = v4Angle(plan.yaw, ticks, prev, a, b, next, u);
+    out.pitch = v4Angle(plan.pitch, ticks, prev, a, b, next, u);
+    out.roll = v4Angle(plan.roll, ticks, prev, a, b, next, u);
+    out.fov = v4Angle(plan.fov, ticks, prev, a, b, next, u);
+    return;
+  }
   out.yaw = plan.yaw[a] + (plan.yaw[b] - plan.yaw[a]) * u;
   out.pitch = plan.pitch[a] + (plan.pitch[b] - plan.pitch[a]) * u;
   out.roll = plan.roll[a] + (plan.roll[b] - plan.roll[a]) * u;

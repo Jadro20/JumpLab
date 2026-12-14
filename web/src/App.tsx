@@ -21,6 +21,14 @@ import {
   ViewerSettings,
 } from './modes/DualPovRenderer';
 import { SyncCameraCue } from './engine/RunAnalytics';
+import {
+  DEFAULT_CHAMS_ANIM_SPEED,
+  DEFAULT_CHAMS_COLOR2,
+  DEFAULT_CHAMS_PATTERN_SCALE,
+  DEFAULT_CHAMS_XRAY_OPACITY,
+  modeImpliesXRay,
+  resolveCanonicalChamsMode,
+} from './render/ChamsStyles';
 import { SLOT_CSS_HEX } from './render/GhostPlayer';
 import {
   fetchRunTrack,
@@ -85,6 +93,12 @@ export const DEFAULT_VIEWER_SETTINGS: ViewerSettings = {
   ghostProjectileOpacity: 0.45,
   refStandardModel: true,
   ghostChamsMode: 'normal',
+  ghostChamsXRay: false,
+  ghostChamsColor2: DEFAULT_CHAMS_COLOR2,
+  ghostChamsAnimSpeed: DEFAULT_CHAMS_ANIM_SPEED,
+  ghostChamsPatternScale: DEFAULT_CHAMS_PATTERN_SCALE,
+  ghostChamsXRayOpacity: DEFAULT_CHAMS_XRAY_OPACITY,
+  ghostChamsXRayColor: '',
   tf2TeamSkin: 'blu',
   ghostTintStrength: 0.28,
   ghostRimGlow: 0.72,
@@ -1180,9 +1194,13 @@ export const App: React.FC = () => {
         case 'X': {
           e.preventDefault();
           const cur = engine.getSettings();
-          const turningOn = cur.ghostChamsMode !== 'xray' && cur.ghostChamsMode !== 'xray-glow';
+          const currentlyXRay = cur.ghostChamsXRay || modeImpliesXRay(cur.ghostChamsMode);
+          const turningOn = !currentlyXRay;
           updateViewerSettings({
-            ghostChamsMode: turningOn ? 'xray' : 'normal',
+            ghostChamsXRay: turningOn,
+            ...(modeImpliesXRay(cur.ghostChamsMode)
+              ? { ghostChamsMode: resolveCanonicalChamsMode(cur.ghostChamsMode) }
+              : {}),
             trailXRay: turningOn,
             tracersXRay: turningOn,
           });

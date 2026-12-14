@@ -5,6 +5,11 @@ import { MAX_RUN_SLOTS } from './MasterClock';
 import { readDroneSections, resolveV3Tuning } from './DroneV3';
 import { readDroneV4 } from './DroneRace';
 import { readGraphics } from './Performance';
+import {
+  isValidChamsMode,
+  modeImpliesXRay,
+  resolveCanonicalChamsMode,
+} from '../render/ChamsStyles';
 import { SLOT_CSS_HEX } from '../render/GhostPlayer';
 import type {
   SharedCameraMode,
@@ -113,7 +118,49 @@ export function loadSavedViewerSettings(): Partial<ViewerSettings> {
     if (typeof parsed.refStandardModel === 'boolean') {
       out.refStandardModel = parsed.refStandardModel;
     }
-    if (parsed.ghostChamsMode) out.ghostChamsMode = parsed.ghostChamsMode;
+    if (isValidChamsMode(parsed.ghostChamsMode)) {
+      if (typeof parsed.ghostChamsXRay !== 'boolean' && modeImpliesXRay(parsed.ghostChamsMode)) {
+        out.ghostChamsXRay = true;
+        out.ghostChamsMode = resolveCanonicalChamsMode(parsed.ghostChamsMode);
+      } else if (parsed.ghostChamsMode === 'flat-glow') {
+        out.ghostChamsMode = 'glow';
+      } else {
+        out.ghostChamsMode = parsed.ghostChamsMode;
+      }
+    }
+    if (typeof parsed.ghostChamsXRay === 'boolean') {
+      out.ghostChamsXRay = parsed.ghostChamsXRay;
+    }
+    if (
+      typeof parsed.ghostChamsColor2 === 'string' &&
+      /^#[0-9a-fA-F]{6}$/.test(parsed.ghostChamsColor2)
+    ) {
+      out.ghostChamsColor2 = parsed.ghostChamsColor2;
+    }
+    if (
+      typeof parsed.ghostChamsAnimSpeed === 'number' &&
+      Number.isFinite(parsed.ghostChamsAnimSpeed)
+    ) {
+      out.ghostChamsAnimSpeed = Math.max(0.0, Math.min(3.0, parsed.ghostChamsAnimSpeed));
+    }
+    if (
+      typeof parsed.ghostChamsPatternScale === 'number' &&
+      Number.isFinite(parsed.ghostChamsPatternScale)
+    ) {
+      out.ghostChamsPatternScale = Math.max(0.5, Math.min(2.5, parsed.ghostChamsPatternScale));
+    }
+    if (
+      typeof parsed.ghostChamsXRayOpacity === 'number' &&
+      Number.isFinite(parsed.ghostChamsXRayOpacity)
+    ) {
+      out.ghostChamsXRayOpacity = Math.max(0.15, Math.min(1.0, parsed.ghostChamsXRayOpacity));
+    }
+    if (
+      typeof parsed.ghostChamsXRayColor === 'string' &&
+      (parsed.ghostChamsXRayColor === '' || /^#[0-9a-fA-F]{6}$/.test(parsed.ghostChamsXRayColor))
+    ) {
+      out.ghostChamsXRayColor = parsed.ghostChamsXRayColor;
+    }
     if (
       parsed.tf2TeamSkin === 'blu' ||
       parsed.tf2TeamSkin === 'red' ||
@@ -258,25 +305,17 @@ export function loadSavedViewerSettings(): Partial<ViewerSettings> {
       }
     }
     if (Array.isArray(parsed.slotModelOverrides) && parsed.slotModelOverrides.length > 0) {
-      const allowed = new Set<SlotModelOverride>([
-        'global',
-        'standard',
-        'normal',
-        'xray',
-        'flat-glow',
-        'xray-glow',
-        'silhouette',
-      ]);
-      const validOv = parsed.slotModelOverrides.filter((m): m is SlotModelOverride =>
-        typeof m === 'string' && allowed.has(m as SlotModelOverride),
-      );
-      if (validOv.length > 0) {
-        const paddedOv = validOv.slice(0, MAX_RUN_SLOTS);
-        while (paddedOv.length < MAX_RUN_SLOTS) {
-          paddedOv.push('global');
-        }
-        out.slotModelOverrides = paddedOv;
+      const validOv: SlotModelOverride[] = parsed.slotModelOverrides
+        .slice(0, MAX_RUN_SLOTS)
+        .map((m): SlotModelOverride =>
+          m === 'global' || m === 'silhouette' || isValidChamsMode(m)
+            ? (m as SlotModelOverride)
+            : 'global',
+        );
+      while (validOv.length < MAX_RUN_SLOTS) {
+        validOv.push('global');
       }
+      out.slotModelOverrides = validOv;
     }
     if (typeof parsed.showTimelineHeatmap === 'boolean') {
       out.showTimelineHeatmap = parsed.showTimelineHeatmap;

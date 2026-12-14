@@ -1,6 +1,6 @@
 # JumpLab viewer guide
 
-This guide covers the JumpLab v1.2.1 workspace.
+This guide covers the JumpLab v1.3.0 workspace.
 
 ## Watch a run
 

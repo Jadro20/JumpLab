@@ -2,6 +2,22 @@
 
 All notable changes to **JumpLab** will be documented in this file.
 
+## v1.3.0 — 2026-12-14
+
+### Chams Studio & Player Customizations
+
+- Added **Chams Studio** with **20 live procedural WebGL2 GLSL styles** across TF2 Soldier/Demoman models, weapons, hats/cosmetics, and Classic Silhouettes: **Standard TF2**, **Ghost Tint**, **Solid**, **Shaded**, **Glossy**, **Latex**, **Pearl**, **Iridescent**, **Glow**, **Glow Outline**, **Neon**, **Scanline**, **Water Flow**, **Rainbow**, **Plasma**, **Galaxy** *(3D parallax nebula + stars)*, **Circuit** *(Truchet PCB traces)*, **Toxic** *(Voronoi acid veins)*, **Glitch** *(RGB chromatic split)*, and **Energy** *(hexagonal force-field shield)*.
+- Added universal **Through-Walls X-Ray** (`X` hotkey) that combines with any Chams style without overwriting it, with adjustable behind-wall opacity and custom X-Ray color.
+- Added a visual swatch gallery (`All / Classic / Material / Luminous / Animated`), 8 curated one-click presets (`Cinematic TF2`, `Ghost Tint`, `Far Overview`, `X-Ray Chams`, `Cyber Neon`, `Cosmic Galaxy`, `Iridescent Pearl`, `Energy Shield`), secondary accent swatches, animation speed & pattern scale controls, and **per-runner Chams overrides** in both Settings and the live HUD.
+- Restored **Keep REF runner as Standard TF2** onto `Players → Models`, added an inline **Apply to all** banner whenever custom overrides or REF-Standard are active, fixed stylized presets & Chams cards to immediately apply to all runners, and restored bounded scrolling for `All 100` on `Players → Runners`.
+
+### Auto Drone V4 Upgrades & Fixes
+
+- Added **Steady**, **Glide**, and **Responsive** motion profiles for both Follow player and First place, plus a configurable **Minimum shot** duration.
+- Fixed the V4 pause and angle snap at `1:28.695` on `jump_diamant_rc5` by matching views across moving room teleports while preserving exact transfer times.
+- Added adaptive exponential wall-clearance penalties, stale STV snapshot filtering (without smearing genuine brief stand-still pauses), hanging ivy pass-through on `jump_pow`, and BVH collider caching for instant V4 replans.
+- Fixed backwards ghost snaps after repaired STV bursts, `movingTeleport` speed asymmetry above 1,920 u/s on 20 Hz STV demos, Sync Lab offset truncation in `directRace`, back-to-back moving teleport overlap, matched-cut yaw unwrapping, and unapplied V4 slider draft retention. See [Auto Drone V4](docs/drone-v4.md).
+
 ## v1.2.1 — 2026-12-12
 
 ### Camera & documentation

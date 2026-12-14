@@ -4,6 +4,11 @@ import {
   FolderOpen, Ghost, Globe, HelpCircle, Layers, Settings, Video, Volume2, VolumeX,
 } from 'lucide-react';
 import type { ViewerSettings } from '../modes/DualPovRenderer';
+import {
+  modeImpliesXRay,
+  resolveCanonicalChamsMode,
+  type GhostChamsMode,
+} from '../render/ChamsStyles';
 import type { SettingsPage } from './SettingsNavigator';
 import { formatRunTime } from './JumpHud';
 
@@ -40,6 +45,11 @@ export const replayModes = [
 function ViewMenu({ settings, change, openSettings, hideHud, toggleHud }: Pick<Props,
   'settings' | 'change' | 'openSettings' | 'hideHud' | 'toggleHud'>) {
   const [open, setOpen] = useState(false);
+  const lastChamsMode = useRef<GhostChamsMode>('normal');
+  if (settings.ghostChamsMode !== 'standard') {
+    lastChamsMode.current = settings.ghostChamsMode;
+  }
+  const xrayOn = settings.ghostChamsXRay || modeImpliesXRay(settings.ghostChamsMode);
   const container = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -91,8 +101,22 @@ function ViewMenu({ settings, change, openSettings, hideHud, toggleHud }: Pick<P
       <div>
         {link('models', 'Player models & chams')}
         <label><input type="checkbox" checked={settings.ghostChamsMode === 'standard'}
-          onChange={e => change({ghostModelStyle:'tf2', ghostChamsMode:e.target.checked ? 'standard':'normal'})}/>
+          onChange={e => change({
+            ghostModelStyle: 'tf2',
+            ghostChamsMode: e.target.checked ? 'standard' : lastChamsMode.current,
+            ...(e.target.checked
+              ? { slotModelOverrides: settings.slotModelOverrides.map(() => 'global') }
+              : {}),
+          })}/>
           Standard TF2 models for all</label>
+        <label><input type="checkbox" checked={xrayOn}
+          onChange={e => change({
+            ghostChamsXRay: e.target.checked,
+            ...(modeImpliesXRay(settings.ghostChamsMode)
+              ? { ghostChamsMode: resolveCanonicalChamsMode(settings.ghostChamsMode) }
+              : {}),
+          })}/>
+          Through-walls X-Ray <kbd>X</kbd></label>
         {(['trailMode', 'tracerMode'] as const).map(key =>
           <div key={key} className="view-row">
             {key === 'trailMode' ? link('trails','Trails') : link('tracers','Tracers')}

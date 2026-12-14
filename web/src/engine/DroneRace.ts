@@ -1,5 +1,6 @@
 import type { BspCollider } from './BspCollider';
 import type { DroneTrackData, DroneTrackInput } from './DroneCamera';
+import { movingTeleport, v4MotionTrack, type DroneMotion } from './DroneMotion';
 import { computeComparisonAnalysis, lookupTimeGapSec } from './RunAnalytics';
 import { FLAG_DUCKING, isReplayCut, type RunMetadata } from './RunTrack';
 
@@ -9,10 +10,13 @@ export interface DroneV4Settings {
   gapSec: number;
   separation: number;
   holdSec: number;
+  minShotSec: number;
+  motion: DroneMotion;
 }
 
 export const DEFAULT_DRONE_V4: DroneV4Settings = {
   mode: 'player', pair: true, gapSec: 0.35, separation: 300, holdSec: 0.3,
+  minShotSec: 1.25, motion: 'steady',
 };
 
 export function readDroneV4(value?: Partial<DroneV4Settings> | null): DroneV4Settings {
@@ -24,6 +28,8 @@ export function readDroneV4(value?: Partial<DroneV4Settings> | null): DroneV4Set
     gapSec: limit(value?.gapSec, 0.05, 2, DEFAULT_DRONE_V4.gapSec),
     separation: limit(value?.separation, 64, 640, DEFAULT_DRONE_V4.separation),
     holdSec: limit(value?.holdSec, 0, 1.5, DEFAULT_DRONE_V4.holdSec),
+    minShotSec: limit(value?.minShotSec, 0, 4, DEFAULT_DRONE_V4.minShotSec),
+    motion: value?.motion === 'responsive' || value?.motion === 'glide' ? value.motion : 'steady',
   };
 }
 
@@ -50,6 +56,7 @@ export interface RaceFrame {
 export interface RacePlan {
   input: DroneTrackInput;
   cuts: Uint8Array;
+  movingCuts: Uint8Array;
   cutTimes: Float64Array;
   focus: Int16Array;
   frames: RaceFrame[];
@@ -90,13 +97,14 @@ const WIDE_PASS = 800;
 /** Build one replay-clock subject track. The planner flies one connected shot through
  * overtakes. Only discontinuities from a real recording can break the flight. */
 export function directRace(entries: RaceEntry[], options: DroneV4Settings, collider: BspCollider | null): RacePlan {
+  entries = entries.map(e => ({ ...e, track: v4MotionTrack(e.track) }));
   const finish = (r: RaceEntry) => r.metadata.runEndTick - r.metadata.runStartTick - r.offset;
   const winner = entries.reduce((a, b) => finish(a) <= finish(b) ? a : b);
   const rate = entries[0].track.tickRate;
   const comparisonTrack = (r: RaceEntry) => ({ ...r.track, tickCount: r.track.ticks.length, metadata: r.metadata });
   const ref = comparisonTrack(winner);
-  const start = Math.min(...entries.map(r => r.track.ticks[0] - r.metadata.runStartTick));
-  const end = Math.max(...entries.map(r => r.track.ticks[r.track.ticks.length - 1] - r.metadata.runStartTick));
+  const start = Math.floor(Math.min(...entries.map(r => r.track.ticks[0] - r.metadata.runStartTick - r.offset)));
+  const end = Math.ceil(Math.max(...entries.map(r => r.track.ticks[r.track.ticks.length - 1] - r.metadata.runStartTick - r.offset)));
   const times = new Set<number>();
   const step = Math.max(1, Math.round(rate / 22));
   for (let t = start; t < end; t += step) times.add(t);
@@ -104,17 +112,17 @@ export function directRace(entries: RaceEntry[], options: DroneV4Settings, colli
   const runners = entries.map(entry => {
     const { track: tr, offset, metadata } = entry;
     const base = metadata.runStartTick + offset;
-    const jumps: number[] = [];
+    const jumps: { at: number; moving: boolean }[] = [];
     for (let j = 1; j < tr.ticks.length; j++) {
       if (!isReplayCut(tr, tr.tickRate, j - 1, j)) continue;
       const at = (tr.ticks[j - 1] + tr.ticks[j]) / 2 - base;
-      jumps.push(at);
+      jumps.push({ at, moving: movingTeleport(tr, j - 1, j) });
       // Bracket the discontinuity to within half a server tick, even on a sparse STV track.
       if (at > start && at < end) { times.add(Math.ceil(at) - 1); times.add(Math.ceil(at)); }
     }
     const gaps = entry === winner ? null : computeComparisonAnalysis(ref, comparisonTrack(entry));
     return {
-      entry, tr, base, gaps, jumps, jump: 0, cut: false, index: 0, alpha: 0, score: 0,
+      entry, tr, base, gaps, jumps, jump: 0, cut: false, movingCut: false, index: 0, alpha: 0, score: 0,
       pos: [0, 0, 0] as Point, prev: [0, 0, 0] as Point,
     };
   });
@@ -148,10 +156,11 @@ export function directRace(entries: RaceEntry[], options: DroneV4Settings, colli
     velX: new Float32Array(n), velY: new Float32Array(n), velZ: new Float32Array(n),
     eyeYaw: new Float32Array(n), viewOffsetZ: new Float32Array(n), flags: new Uint32Array(n),
   };
-  const focus = new Int16Array(n), cuts = new Uint8Array(n), cutTimes = new Float64Array(n);
+  const focus = new Int16Array(n), cuts = new Uint8Array(n), movingCuts = new Uint8Array(n), cutTimes = new Float64Array(n);
   const frames: RaceFrame[] = [];
   let active = runners.reduce((a, b) => a.entry.offset >= b.entry.offset ? a : b);
   let partnerSlot = -1, challenger = active, confirmAt = -1;
+  let lastSwitch = -Infinity;
   const futureTorso = (r: typeof active, clock: number): Point => {
     const t = r.tr, tick = clock + r.base;
     let j = r.index;
@@ -171,12 +180,27 @@ export function directRace(entries: RaceEntry[], options: DroneV4Settings, colli
       while (r.index + 1 < tr.ticks.length && tick >= tr.ticks[r.index + 1]) r.index++;
       const a = r.index, b = Math.min(a + 1, tr.ticks.length - 1);
       r.alpha = Math.max(0, Math.min(1, (tick - tr.ticks[a]) / (tr.ticks[b] - tr.ticks[a] || 1)));
-      if (b !== a && isReplayCut(tr, tr.tickRate, a, b)) r.alpha = r.alpha < 0.5 ? 0 : 1;
+      const cut = b !== a && isReplayCut(tr, tr.tickRate, a, b);
+      if (cut) r.alpha = r.alpha < 0.5 ? 0 : 1;
       r.cut = false;
-      while (r.jump < r.jumps.length && r.jumps[r.jump] <= clock) { r.jump++; r.cut = i > 0; }
+      r.movingCut = false;
+      let jumpCount = 0;
+      while (r.jump < r.jumps.length && r.jumps[r.jump].at <= clock) {
+        r.movingCut = r.jumps[r.jump].moving;
+        r.jump++;
+        jumpCount++;
+        r.cut = i > 0;
+      }
+      if (jumpCount > 1) r.movingCut = false;
       r.prev = r.pos;
       const flags = tr.flags[a + (r.alpha === 1 ? 1 : 0)];
       r.pos = [value(r, 'originX'), value(r, 'originZ') + (flags & FLAG_DUCKING ? 32 : 44), -value(r, 'originY')];
+      if (cut && tick >= tr.ticks[a] && movingTeleport(tr, a, b)) {
+        const index = r.alpha ? b : a, dt = (tick - tr.ticks[index]) / tr.tickRate;
+        r.pos[0] += dt * tr.velX[index];
+        r.pos[1] += dt * tr.velZ[index];
+        r.pos[2] -= dt * tr.velY[index];
+      }
       if (!i || r.cut) r.prev = r.pos;
     }
     const previous = active;
@@ -193,21 +217,30 @@ export function directRace(entries: RaceEntry[], options: DroneV4Settings, colli
       const gap = distance(active.pos, best.pos);
       const separating = gap >= distance(active.prev, best.prev);
       // Start early only for appreciable separation, leaving close races on the usual timing.
-      const urgent = i < confirmAt &&
-        distance(futureTorso(active, ticks[confirmAt]), futureTorso(best, ticks[confirmAt])) > Math.max(240, gap + 110);
-      if (finishing || i >= confirmAt || urgent) {
+      const futureGap = i < confirmAt
+        ? distance(futureTorso(active, ticks[confirmAt]), futureTorso(best, ticks[confirmAt])) : 0;
+      const urgent = futureGap > Math.max(240, gap + 110);
+      const settled = clock - lastSwitch >= options.minShotSec * rate;
+      if (finishing || active.cut || ((settled || futureGap > CLOSE_PASS) && (urgent || i >= confirmAt))) {
         const inRange = gap < CLOSE_PASS || (separating && gap < WIDE_PASS);
         if (active.cut || (inRange && (!collider || collider.hasLineOfSight(...active.pos, ...best.pos)))) {
           active = best;
+          lastSwitch = clock;
         }
       }
     }
     cuts[i] = previous.cut ? 1 : 0;
-    if (previous.cut) cutTimes[i] = previous.jumps[previous.jump - 1];
+    if (previous.cut) {
+      cutTimes[i] = previous.jumps[previous.jump - 1].at;
+      if (previous.movingCut) movingCuts[i] = 1;
+    }
     focus[i] = active.entry.slot;
-    for (const key of fields) input[key][i] = value(active, key);
+    for (const key of ['velX', 'velY', 'velZ', 'viewOffsetZ'] as const) input[key][i] = value(active, key);
     const idx = active.index + (active.alpha === 1 ? 1 : 0);
     input.flags[i] = active.tr.flags[idx];
+    input.originX[i] = active.pos[0];
+    input.originY[i] = -active.pos[2];
+    input.originZ[i] = active.pos[1] - (input.flags[i] & FLAG_DUCKING ? 32 : 44);
     input.eyeYaw[i] = active.tr.eyeYaw[idx];
 
     const frame: RaceFrame = { others: [], partnerSlot: -1 };
@@ -243,5 +276,5 @@ export function directRace(entries: RaceEntry[], options: DroneV4Settings, colli
       }
     }
   }
-  return { input, cuts, cutTimes, focus, frames };
+  return { input, cuts, movingCuts, cutTimes, focus, frames };
 }

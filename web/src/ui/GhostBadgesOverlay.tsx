@@ -43,6 +43,11 @@ import {
   SlotModelOverride,
   ViewMode,
 } from '../modes/DualPovRenderer';
+import {
+  CHAMS_CATEGORIES,
+  CHAMS_STYLE_CATALOG,
+  getChamsStyleDef,
+} from '../render/ChamsStyles';
 import { SLOT_CSS_HEX } from '../render/GhostPlayer';
 import { getHudAnchorStyle, type JumpHudConfig } from '../engine/JumpHudConfig';
 import { formatRunTime, HudDragBox, PovVitalsPill } from './JumpHud';
@@ -102,15 +107,13 @@ interface BadgeDomEntry {
   sizeDirty: boolean;
 }
 
-const SLOT_MODEL_LABELS: Record<SlotModelOverride, string> = {
-  global: 'Global',
-  standard: 'TF2',
-  normal: 'Ghost',
-  xray: 'X-Ray',
-  'flat-glow': 'Glow',
-  'xray-glow': 'X+Glow',
-  silhouette: 'Silh.',
-};
+function getSlotModelShortLabel(ov: SlotModelOverride): string {
+  if (ov === 'global') return 'Global';
+  if (ov === 'silhouette') return 'Silh.';
+  if (ov === 'xray') return 'X-Ray';
+  if (ov === 'xray-glow') return 'X+Glow';
+  return getChamsStyleDef(ov).shortLabel;
+}
 
 interface RectBox {
   left: number;
@@ -906,7 +909,7 @@ export const GhostBadgesOverlay: React.FC<GhostBadgesOverlayProps> = ({
                         <span className="ml-auto flex items-center gap-1 font-mono text-[9px] text-zinc-500">
                           {(slotModelOverrides[idx] ?? 'global') !== 'global' && (
                             <span className="rounded border border-emerald-500/40 bg-emerald-500/15 px-1 py-[0.5px] font-sans text-[8px] font-semibold text-emerald-300">
-                              {SLOT_MODEL_LABELS[slotModelOverrides[idx] ?? 'global']}
+                              {getSlotModelShortLabel(slotModelOverrides[idx] ?? 'global')}
                             </span>
                           )}
                           {SLOT_LETTERS[idx]}
@@ -987,12 +990,25 @@ export const GhostBadgesOverlay: React.FC<GhostBadgesOverlayProps> = ({
                       className="w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-100"
                     >
                       <option value="global">Inherit Global Setting</option>
-                      <option value="standard">Standard TF2 (Opaque)</option>
-                      <option value="normal">TF2 Ghost Tint</option>
-                      <option value="xray">X-Ray Chams</option>
-                      <option value="flat-glow">Solid Glow Chams</option>
-                      <option value="xray-glow">X-Ray + Glow Chams</option>
-                      <option value="silhouette">Fresnel Silhouette</option>
+                      <option value="silhouette">Classic Silhouette</option>
+                      {CHAMS_CATEGORIES.map((cat) => (
+                        <optgroup key={cat.id} label={cat.label}>
+                          {CHAMS_STYLE_CATALOG.filter((s) => s.category === cat.id).map((style) => (
+                            <option key={style.id} value={style.id}>
+                              {style.label}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                      {(slotModelOverrides[idx] === 'xray' ||
+                        slotModelOverrides[idx] === 'flat-glow' ||
+                        slotModelOverrides[idx] === 'xray-glow') && (
+                        <optgroup label="Legacy">
+                          <option value={slotModelOverrides[idx]}>
+                            {getSlotModelShortLabel(slotModelOverrides[idx])} (Legacy)
+                          </option>
+                        </optgroup>
+                      )}
                     </select>
                   </div>
                 </div>

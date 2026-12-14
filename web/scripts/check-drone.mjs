@@ -251,6 +251,10 @@ try {
       source.meshGroups = groups.filter(g=>!open.includes(g.door));
       console.log(track.metadata.mapName,'crossed door models',open);
     }
+    if (race) {
+      const { isV4Foliage } = await vite.ssrLoadModule('/src/engine/DroneMotion.ts');
+      source.meshGroups = source.meshGroups.filter(g => !isV4Foliage(source.materials[g.materialId]));
+    }
     const collider = BspCollider.build(source);
     if (race) {
       await raceChecks(vite, inFrame, { tracks, collider });

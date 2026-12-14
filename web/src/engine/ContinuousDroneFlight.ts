@@ -1,6 +1,7 @@
 import { BspCollider, createClosestPointHit, POINT_OPEN, TRI_COLLIDE } from './BspCollider';
 import type { DroneRouteGuide } from './DroneRouteGuide';
 import { crowdClearance, type RaceFrame } from './DroneRace';
+import { v4WallCost } from './DroneMotion';
 import { distanceCost, DroneV3Tuning, V3_PLAYER_CLEARANCE, wallCost } from './DroneV3';
 
 type Point = [number, number, number];
@@ -19,6 +20,7 @@ export function planContinuousFlight(collider: BspCollider, start: number, x: Fl
   z: Float32Array, tx: Float32Array, ty: Float32Array, tz: Float32Array, time: Float32Array, base: DroneV3Tuning,
   guide?: DroneRouteGuide, race?: RaceFrame[], v4 = false) {
   const count = x.length;
+  const surfaceCost = v4 ? v4WallCost : wallCost;
   const runners: Point[] = new Array(count);
   const travel = new Float64Array(count);
   for (let i = 0;i < count;i++) {
@@ -144,7 +146,15 @@ export function planContinuousFlight(collider: BspCollider, start: number, x: Fl
       if (!parents && !visible && collider.classifyPoint(...p) !== POINT_OPEN) continue;
       const gap = clearance(p, tuning.wallBuffer);
       let cost = distance(p, desired) ** 2 * 0.003 + distanceCost(distance(p, r), tuning)
-        + wallCost(gap, tuning) + (visible ? 0 : 24000);
+        + surfaceCost(gap, tuning) + (visible ? 0 : 24000);
+      if (v4 && !confined) {
+        // A small lateral displacement almost directly below the lens can
+        // reverse azimuth. Prefer a shoulder with a stable horizontal bearing.
+        const subject = partner ? mix(r, partner, 0.5) : r;
+        const horizontal = Math.hypot(p[0] - subject[0], p[2] - subject[2]);
+        const ratio = horizontal / Math.max(1, distance(p, subject));
+        cost += 5000 * Math.max(0, 0.62 - ratio) ** 2;
+      }
       if (partner) {
         // Prefer a clear shot of both runners with room for their bodies at the edges.
         const d = distance(p, partner), span = distance(r, partner);
@@ -169,7 +179,8 @@ export function planContinuousFlight(collider: BspCollider, start: number, x: Fl
         const approach = Math.hypot(ax + t * vx, ay + t * vy, az + t * vz);
         const edge = 0.00016 * tuning.paceWeight * (length / dt - routeSpeed) ** 2 + 0.00009 * (length / dt) ** 2 + 0.0012 * distance(v, prev.velocity) ** 2
           + (approach < V3_PLAYER_CLEARANCE ? 1e7 : 0)
-          + (v4 ? 160 * Math.max(0, 98 - approach) ** 2 : 0)
+          // Leave space to pan before the runner sweeps past the lens.
+          + (v4 ? 160 * Math.max(0, 98 - approach) ** 2 + 5 * Math.max(0, 132 - approach) ** 2 : 0)
           + (confined ? 6 : 500) * Math.max(0, V3_PLAYER_CLEARANCE + 24 - approach) ** 2;
         let estimate = prev.cost + dt * (cost + edge);
         if (frame?.others.length && estimate < best) {
@@ -180,7 +191,7 @@ export function planContinuousFlight(collider: BspCollider, start: number, x: Fl
         const mid = mix(prev.pos,p,0.5);
         const midGap = clearance(mid, tuning.wallBuffer);
         const hidden = visible && !collider.hasLineOfSight(...mid,...mix(prevR,r,0.5));
-        const total = estimate + dt * (wallCost(midGap,tuning) + (hidden ? 12000 : 0));
+        const total = estimate + dt * (surfaceCost(midGap,tuning) + (hidden ? 12000 : 0));
         if (total < best) { best = total; parent = k; velocity = v; }
       }
       if (!parents || parent >= 0) options.push({ pos: p, cost: parents ? best : dt * cost, parent, velocity });

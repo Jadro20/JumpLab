@@ -6,14 +6,14 @@
 
 **A fast, self-contained local 3D Team Fortress 2 jump demo viewer & cinematic drone camera studio.**
 
-![v1.2.1](https://img.shields.io/badge/v1.2.1-f59e0b?style=flat-square)
+![v1.3.0](https://img.shields.io/badge/v1.3.0-f59e0b?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/license-MIT-22c55e?style=flat-square)
 ![Windows x64](https://img.shields.io/badge/Windows-x64-3b82f6?style=flat-square)
 ![Made by Jadro](https://img.shields.io/badge/made_by-Jadro-5865F2?style=flat-square&logo=discord&logoColor=white)
 
 <br />
 
-[![Download JumpLab v1.2.1 for Windows](docs/assets/download-windows.svg)](https://github.com/Jadro20/JumpLab/releases/latest)
+[![Download JumpLab v1.3.0 for Windows](docs/assets/download-windows.svg)](https://github.com/Jadro20/JumpLab/releases/latest)
 
 <br />
 
@@ -30,7 +30,7 @@
 > [!IMPORTANT]
 > **Do not click the green `<> Code → Download ZIP` button** — that only downloads raw source code. Download the ready-to-run app from **[Releases (Latest)](https://github.com/Jadro20/JumpLab/releases/latest)** instead.
 
-1. **Download** **`jumplab-v1.2.1-win64.zip`** under **Assets** on **[Releases (Latest)](https://github.com/Jadro20/JumpLab/releases/latest)**.
+1. **Download** **`jumplab-v1.3.0-win64.zip`** under **Assets** on **[Releases (Latest)](https://github.com/Jadro20/JumpLab/releases/latest)**.
 2. **Extract** the ZIP to any folder *(right-click → **Extract All...** — don't launch `.exe` from inside the ZIP preview)*.
 3. **Double-click `jumplab.exe`** *(if Windows SmartScreen prompts, click **More info → Run anyway**)* — JumpLab opens automatically in your browser at `http://localhost:47200`. Keep the small black terminal window running in the background while using the viewer, and close it when finished.
 
@@ -51,6 +51,18 @@ Pick **Browse Tempus**, **Record ID**, or **Local file** (or drag-and-drop a `.d
 ## Feature Showcase
 
 <table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/chams-studio.png" alt="Chams Studio 20 Stylized WebGL2 Player Shaders and Through-Walls X-Ray" />
+      <br />
+      <strong>Chams Studio (20 Live GLSL Shaders &amp; X-Ray)</strong> — Customize TF2 models, hats, weapons, and silhouettes with 20 real-time shaders (<strong>Galaxy</strong>, <strong>Iridescent</strong>, <strong>Energy</strong>, <strong>Neon</strong>, <strong>Circuit</strong>, <strong>Water Flow</strong>, <strong>Plasma</strong>, <strong>Pearl</strong>, <strong>Latex</strong>, <strong>Toxic</strong>, <strong>Glitch</strong>, <strong>Scanline</strong>, and more), universal <strong>Through-Walls X-Ray</strong> (<code>X</code>), accent colors, and 8 one-click presets.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/chams-per-runner.png" alt="Per-Runner Mixed Chams Overrides and Auto Drone v4 Motion Profiles" />
+      <br />
+      <strong>Per-Runner Chams &amp; Auto Drone v4 Motion</strong> — Mix and match any of the 20 Chams styles per individual runner, keep REF as Standard TF2 or apply globally in one click, and tune <strong>Auto Drone v4</strong> with <strong>Steady / Glide / Responsive</strong> motion profiles and seamless moving-teleport transitions.
+    </td>
+  </tr>
   <tr>
     <td width="50%" valign="top">
       <img src="docs/screenshots/sync-lab.png" alt="Sync Lab Multi-Runner Alignment and Route Split Verifier" />
@@ -146,7 +158,7 @@ Master volume defaults to **5%**. Open **Mix** in the top bar (or press **`M`** 
 In **Shared Race**, switch to **Drone** (or click the Drone icon on any runner) to fly automatically through the map:
 
 - **`v3` (Director — default):** Single-runner predictive spline planner with **Cinematic / Tight / Wide** framing, **Rocket POV** sync cues, custom shot tuning, planned path preview, and per-section distance overrides. *(Legacy saved profiles automatically migrate to `v3`.)*
-- **`v4` (Race):** Multi-runner race director with **First place** (automatic overtake confirmation + optional **Frame two close runners**) and **Follow player**, moving-runner clearance, Sync Lab offset awareness, and planned path preview. Expand **Race settings & path** in the Drone dock or read the **[Auto Drone v4 Guide & Replay Checks](docs/drone-v4.md)**.
+- **`v4` (Race):** Multi-runner race director with **First place** (automatic overtake confirmation, **Minimum shot** hold, seamless moving-teleport matching, and optional **Frame two close runners**) and **Follow player**, **Steady / Glide / Responsive** motion profiles, adaptive exponential wall clearance, Sync Lab offset awareness, and planned path preview. Expand **Race settings & path** in the Drone dock or read the **[Auto Drone v4 Guide & Replay Checks](docs/drone-v4.md)**.
 
 | V3 preset | Torso distance sweet spot (1×) | Preferred wall clearance | Preferred angle from behind |
 | --- | ---: | ---: | ---: |
@@ -223,7 +235,7 @@ Works on both Windows PowerShell 5.1 and PowerShell 7+:
 # Runs UI, release, drone, audio, and Rust checks, then packages the Windows x64 ZIP + SHA-256.
 powershell -ExecutionPolicy Bypass -File .\scripts\release.ps1
 ```
-The release script builds in `target/win64-package` so a running local viewer stays undisturbed, and outputs `dist/jumplab-v1.2.1-win64.zip` alongside its `.sha256` checksum. Move both files before repackaging the same version.
+The release script builds in `target/win64-package` so a running local viewer stays undisturbed, and outputs `dist/jumplab-v1.3.0-win64.zip` alongside its `.sha256` checksum. Move both files before repackaging the same version.
 
 To build just the executable on any platform:
 ```bash

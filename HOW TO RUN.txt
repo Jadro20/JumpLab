@@ -1,5 +1,5 @@
 ============================================================
-  JumpLab v1.2.1 — How to Launch (Quick Guide)
+  JumpLab v1.3.0 — How to Launch (Quick Guide)
   Made by Jadro (Discord: Jadro)
   https://github.com/Jadro20/jumplab
 ============================================================

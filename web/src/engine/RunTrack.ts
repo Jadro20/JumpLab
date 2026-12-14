@@ -24,6 +24,29 @@ export function isReplayCut(track: Pick<RunTrack, 'ticks' | 'originX' | 'originY
   return distSq > limit * limit;
 }
 
+/** Remove sub-tick STV capture jitter from recorded sample timestamps without crossing cuts. */
+export function computeStabilizedOriginTicks(
+  track: Pick<RunTrack, 'ticks' | 'originX' | 'originY' | 'originZ' | 'velX' | 'velY' | 'velZ' | 'flags'>,
+  tickRate: number,
+): Float64Array {
+  const times = Float64Array.from(track.ticks);
+  for (let pass = 0; pass < 4; pass++) {
+    const prior = times.slice();
+    for (let i = 1; i + 1 < times.length; i++) {
+      if (isReplayCut(track, tickRate, i - 1, i) || isReplayCut(track, tickRate, i, i + 1)) continue;
+      const ax = track.originX[i] - track.originX[i - 1], bx = track.originX[i + 1] - track.originX[i];
+      const ay = track.originY[i] - track.originY[i - 1], by = track.originY[i + 1] - track.originY[i];
+      const az = track.originZ[i] - track.originZ[i - 1], bz = track.originZ[i + 1] - track.originZ[i];
+      const a = Math.hypot(ax, ay, az), b = Math.hypot(bx, by, bz);
+      if (Math.min(a, b) < 2 || ax * bx + ay * by + az * bz < 0.96 * a * b) continue;
+      const expected = prior[i - 1] + (prior[i + 1] - prior[i - 1]) * a / (a + b);
+      const limit = Math.min(1, 0.4 * (track.ticks[i] - track.ticks[i - 1]), 0.4 * (track.ticks[i + 1] - track.ticks[i]));
+      times[i] = track.ticks[i] + Math.max(-limit, Math.min(limit, (expected + prior[i]) / 2 - track.ticks[i]));
+    }
+  }
+  return times;
+}
+
 export const PROJ_KIND_ROCKET = 1;
 export const PROJ_KIND_PIPE = 2;
 export const PROJ_KIND_STICKY = 3;
@@ -609,23 +632,7 @@ export class RunTrack {
   stabilizeDroneOrigin(tick: number, state: SampledPlayerState): void {
     if (this.metadata.isPovDemo || this.tickCount < 3 || tick <= this.ticks[0] || tick >= this.ticks[this.tickCount - 1]) return;
     if (!this.droneOriginTicks) {
-      const times = Float64Array.from(this.ticks);
-      const rate = this.metadata.tickRate || 200 / 3;
-      for (let pass = 0; pass < 4; pass++) {
-        const prior = times.slice();
-        for (let i = 1; i + 1 < times.length; i++) {
-          if (isReplayCut(this, rate, i - 1, i) || isReplayCut(this, rate, i, i + 1)) continue;
-          const ax = this.originX[i] - this.originX[i-1], bx = this.originX[i+1] - this.originX[i];
-          const ay = this.originY[i] - this.originY[i-1], by = this.originY[i+1] - this.originY[i];
-          const az = this.originZ[i] - this.originZ[i-1], bz = this.originZ[i+1] - this.originZ[i];
-          const a = Math.hypot(ax,ay,az), b = Math.hypot(bx,by,bz);
-          if (Math.min(a,b) < 2 || ax*bx + ay*by + az*bz < 0.96*a*b) continue;
-          const expected = prior[i-1] + (prior[i+1]-prior[i-1])*a/(a+b);
-          const limit = Math.min(1, 0.4*(this.ticks[i]-this.ticks[i-1]), 0.4*(this.ticks[i+1]-this.ticks[i]));
-          times[i] = this.ticks[i] + Math.max(-limit, Math.min(limit, (expected+prior[i])/2-this.ticks[i]));
-        }
-      }
-      this.droneOriginTicks = times;
+      this.droneOriginTicks = computeStabilizedOriginTicks(this, this.metadata.tickRate || 200 / 3);
     }
     const times = this.droneOriginTicks;
     let lo = 0, hi = this.tickCount - 1;
@@ -635,10 +642,11 @@ export class RunTrack {
       else hi = mid;
     }
     if (times[lo] === this.ticks[lo] && times[hi] === this.ticks[hi]) return;
-    const alpha = (tick-times[lo])/(times[hi]-times[lo]);
-    state.originX = this.originX[lo] + alpha*(this.originX[hi]-this.originX[lo]);
-    state.originY = this.originY[lo] + alpha*(this.originY[hi]-this.originY[lo]);
-    state.originZ = this.originZ[lo] + alpha*(this.originZ[hi]-this.originZ[lo]);
+    const span = times[hi] - times[lo];
+    const alpha = span > 0 ? (tick - times[lo]) / span : 0;
+    state.originX = this.originX[lo] + alpha * (this.originX[hi] - this.originX[lo]);
+    state.originY = this.originY[lo] + alpha * (this.originY[hi] - this.originY[lo]);
+    state.originZ = this.originZ[lo] + alpha * (this.originZ[hi] - this.originZ[lo]);
   }
 
   private writeIndex(i: number, out: SampledPlayerState): void {

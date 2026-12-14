@@ -14,6 +14,12 @@ try {
   const { filterRuns } = await vite.ssrLoadModule('/src/ui/RunLibrary.tsx');
   const { DEFAULT_VIEWER_SETTINGS } = await vite.ssrLoadModule('/src/App.tsx');
   const { loadSavedViewerSettings } = await vite.ssrLoadModule('/src/engine/Storage.ts');
+  const { CHAMS_OVERLAY_PRESETS } = await vite.ssrLoadModule('/src/render/ChamsStyles.ts');
+  for (const id of ['far-overview', 'xray-chams', 'cyber-neon', 'cosmic-galaxy', 'iridescent-pearl', 'energy-shield']) {
+    const preset = CHAMS_OVERLAY_PRESETS.find((p) => p.id === id);
+    assert.ok(preset && preset.refStandardModel === false, `preset ${id} should apply to all runners (refStandardModel=false)`);
+  }
+  assert.equal(CHAMS_OVERLAY_PRESETS.find((p) => p.id === 'ghost-tint')?.refStandardModel, true);
   assert.equal(DEFAULT_VIEWER_SETTINGS.soundVolume, 0.05);
   assert.equal(DEFAULT_VIEWER_SETTINGS.droneVersion, 'v3');
   assert.ok(searchSettings('first place').includes('drone'));
@@ -27,6 +33,48 @@ try {
       stored = JSON.stringify({ droneVersion: saved });
       assert.equal(loadSavedViewerSettings().droneVersion, expected, `migrate droneVersion=${saved}`);
     }
+    // Chams Studio persistence, validation, clamping & legacy migration
+    stored = JSON.stringify({
+      ghostChamsMode: 'galaxy',
+      ghostChamsXRay: true,
+      ghostChamsColor2: '#ec4899',
+      ghostChamsAnimSpeed: 1.75,
+      ghostChamsPatternScale: 1.4,
+      ghostChamsXRayOpacity: 0.7,
+      ghostChamsXRayColor: '#f43f5e',
+      slotModelOverrides: ['standard', 'galaxy', 'neon', 'iridescent', 'bogus-style'],
+    });
+    const loadedChams = loadSavedViewerSettings();
+    assert.equal(loadedChams.ghostChamsMode, 'galaxy');
+    assert.equal(loadedChams.ghostChamsXRay, true);
+    assert.equal(loadedChams.ghostChamsColor2, '#ec4899');
+    assert.equal(loadedChams.ghostChamsAnimSpeed, 1.75);
+    assert.equal(loadedChams.ghostChamsPatternScale, 1.4);
+    assert.equal(loadedChams.ghostChamsXRayOpacity, 0.7);
+    assert.equal(loadedChams.ghostChamsXRayColor, '#f43f5e');
+    assert.deepEqual(loadedChams.slotModelOverrides.slice(0, 5), ['standard', 'galaxy', 'neon', 'iridescent', 'global']);
+
+    stored = JSON.stringify({
+      ghostChamsMode: 'xray-glow',
+      ghostChamsAnimSpeed: 99,
+      ghostChamsPatternScale: 0.1,
+      ghostChamsXRayOpacity: 0.01,
+      ghostChamsColor2: 'not-a-hex',
+      ghostChamsXRayColor: '',
+    });
+    const migratedChams = loadSavedViewerSettings();
+    assert.equal(migratedChams.ghostChamsMode, 'glow');
+    assert.equal(migratedChams.ghostChamsXRay, true);
+    assert.equal(migratedChams.ghostChamsAnimSpeed, 3);
+    assert.equal(migratedChams.ghostChamsPatternScale, 0.5);
+    assert.equal(migratedChams.ghostChamsXRayOpacity, 0.15);
+    assert.equal(migratedChams.ghostChamsColor2, undefined);
+    assert.equal(migratedChams.ghostChamsXRayColor, '');
+
+    stored = JSON.stringify({ ghostChamsMode: 'xray' });
+    const legacyXray = loadSavedViewerSettings();
+    assert.equal(legacyXray.ghostChamsMode, 'normal');
+    assert.equal(legacyXray.ghostChamsXRay, true);
   } finally {
     if (prevWindow === undefined) delete globalThis.window;
     else globalThis.window = prevWindow;
@@ -35,10 +83,53 @@ try {
     open: true, page: 'drone', viewerSettings: { ...DEFAULT_VIEWER_SETTINGS, droneVersion: 'v4',
       droneV4: { ...DEFAULT_VIEWER_SETTINGS.droneV4, mode: 'leader' } },
   }));
-  for (const label of ['Drone v3 (Director)', 'Drone v4 (Race)', 'First place', 'Follow player', 'Frame two close runners', 'Max pace gap', 'Restore race defaults']) {
+  for (const label of ['Drone v3 (Director)', 'Drone v4 (Race)', 'First place', 'Follow player', 'Frame two close runners', 'Max pace gap', 'Restore race defaults', 'Minimum shot', 'Drone motion', 'Glide']) {
     assert.ok(race.includes(label), label);
   }
   assert.ok(!race.includes('Drone v1') && !race.includes('Drone v2'));
+
+  // Chams Studio search keywords, gallery UI & per-runner chams overrides
+  for (const term of [
+    'galaxy', 'iridescent', 'pearl', 'neon', 'plasma', 'circuit', 'toxic',
+    'glitch', 'scanline', 'water flow', 'latex', 'glossy', 'energy',
+    'rainbow', 'outline', 'chams', 'xray',
+  ]) {
+    assert.ok(searchSettings(term).includes('models'), `search "${term}" should match models`);
+  }
+  const chamsDefault = renderToStaticMarkup(createElement(SettingsModal, {
+    open: true, page: 'models', viewerSettings: DEFAULT_VIEWER_SETTINGS,
+  }));
+  for (const token of [
+    'role="radiogroup"', 'aria-label="Chams style"', 'Visual Presets', 'Chams Studio',
+    'Cinematic TF2', 'Ghost Tint', 'Far Overview', 'X-Ray Chams',
+    'Cyber Neon', 'Cosmic Galaxy', 'Iridescent Pearl', 'Energy Shield',
+    'Classic', 'Material', 'Luminous', 'Animated',
+    'Water Flow', 'Glow Outline', 'Galaxy', 'Iridescent', 'Circuit', 'Toxic', 'Glitch', 'Energy',
+    'Through-Walls X-Ray', 'runner as Standard TF2',
+  ]) {
+    assert.ok(chamsDefault.includes(token), `models page missing ${token}`);
+  }
+  const chamsGalaxy = renderToStaticMarkup(createElement(SettingsModal, {
+    open: true, page: 'models',
+    viewerSettings: { ...DEFAULT_VIEWER_SETTINGS, ghostChamsMode: 'galaxy', ghostChamsXRay: true },
+  }));
+  for (const token of [
+    'aria-label="X-Ray opacity"', 'aria-label="X-Ray color"',
+    'aria-label="Secondary chams color"', 'aria-label="Chams animation speed"',
+    'aria-label="Chams pattern scale"', 'Apply to all',
+  ]) {
+    assert.ok(chamsGalaxy.includes(token), `galaxy+xray models page missing ${token}`);
+  }
+  const runnersCustom = renderToStaticMarkup(createElement(SettingsModal, {
+    open: true, page: 'runners',
+    viewerSettings: {
+      ...DEFAULT_VIEWER_SETTINGS,
+      slotModelOverrides: ['standard', 'galaxy', 'neon', ...DEFAULT_VIEWER_SETTINGS.slotModelOverrides.slice(3)],
+    },
+  }));
+  for (const token of ['3 custom', '<optgroup label="Animated">', 'Galaxy', 'Iridescent', 'Water Flow']) {
+    assert.ok(runnersCustom.includes(token), `runners page missing ${token}`);
+  }
   const { formatRunAge, RunAge } = await vite.ssrLoadModule('/src/ui/RunAge.tsx');
   const now = Date.parse('2026-03-31T12:00:00Z');
   const second = now / 1000;
