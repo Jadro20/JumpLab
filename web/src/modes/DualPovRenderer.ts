@@ -134,6 +134,10 @@ import {
   type PostProcessConfig,
   PostProcessPipeline,
 } from '../render/PostProcessPipeline';
+import {
+  DEFAULT_WEAPON_CHAMS_CONFIG,
+  type WeaponAndProjectileChamsConfig,
+} from '../render/WeaponChams';
 
 export type ViewMode = 'dual-pov' | 'pov-ghost' | 'shared-world';
 export type DualLayout = 'side-by-side' | 'stacked' | 'single-a' | 'single-b';
@@ -145,12 +149,16 @@ export const SLOT_LETTERS: string[] = Array.from({ length: MAX_RUN_SLOTS }, (_, 
   String.fromCharCode(65 + i),
 );
 
-export interface ViewerSettings extends WeaponAppearance {
+export interface ViewerSettings extends WeaponAppearance, WeaponAndProjectileChamsConfig {
   viewMode: ViewMode;
   layout: DualLayout;
   aspect: AspectPreset;
   fovDesired: number; // TF2 4:3 horizontal FOV (70..120)
   viewmodel: ViewmodelStyle;
+  /** TF2 viewmodel 4:3 FOV (54..100 deg; 54 = TF2 default, 70 = jump default) */
+  viewmodelFov: number;
+  /** Shift POV viewmodel lower & inward (tf_use_min_viewmodels) */
+  viewmodelMinmode: boolean;
   showTriggers: boolean;
   showPlayerclips: boolean;
   showCheckpoints: boolean;
@@ -486,6 +494,9 @@ export class DualPovRenderer {
     aspect: 'fill',
     fovDesired: 90,
     viewmodel: 'right',
+    viewmodelFov: 70,
+    viewmodelMinmode: false,
+    ...DEFAULT_WEAPON_CHAMS_CONFIG,
     showTriggers: false,
     showPlayerclips: false,
     showCheckpoints: false,
@@ -1893,6 +1904,26 @@ export class DualPovRenderer {
     this.vmA.appearance = this.vmB.appearance = this.settings;
     this.vmA.setUseTf2Models(this.settings.useTf2Viewmodels);
     this.vmB.setUseTf2Models(this.settings.useTf2Viewmodels);
+    this.vmA.setViewmodelFov(this.settings.viewmodelFov);
+    this.vmB.setViewmodelFov(this.settings.viewmodelFov);
+    this.vmA.setViewmodelMinmode(this.settings.viewmodelMinmode);
+    this.vmB.setViewmodelMinmode(this.settings.viewmodelMinmode);
+    const wepProjChams: WeaponAndProjectileChamsConfig = {
+      weaponChamsEnabled: this.settings.weaponChamsEnabled,
+      weaponChamsStyle: this.settings.weaponChamsStyle,
+      weaponChamsColor: this.settings.weaponChamsColor,
+      weaponChamsColor2: this.settings.weaponChamsColor2,
+      weaponChamsApplyPov: this.settings.weaponChamsApplyPov,
+      weaponChamsApplyThirdPerson: this.settings.weaponChamsApplyThirdPerson,
+      rocketChamsEnabled: this.settings.rocketChamsEnabled,
+      rocketChamsStyle: this.settings.rocketChamsStyle,
+      rocketChamsColor: this.settings.rocketChamsColor,
+      rocketChamsColor2: this.settings.rocketChamsColor2,
+      animSpeed: this.settings.ghostChamsAnimSpeed,
+      patternScale: this.settings.ghostChamsPatternScale,
+    };
+    this.vmA.setChamsConfig(wepProjChams);
+    this.vmB.setChamsConfig(wepProjChams);
   }
 
   private recomputeCheckpointSplits(): void {
@@ -2324,6 +2355,20 @@ export class DualPovRenderer {
       const isStandardTf2 = chamsMode === 'standard';
       slot.ghost.setColor(numCol);
       slot.ghost.weaponAppearance = this.settings;
+      slot.ghost.weaponChamsConfig = {
+        weaponChamsEnabled: this.settings.weaponChamsEnabled,
+        weaponChamsStyle: this.settings.weaponChamsStyle,
+        weaponChamsColor: this.settings.weaponChamsColor,
+        weaponChamsColor2: this.settings.weaponChamsColor2,
+        weaponChamsApplyPov: this.settings.weaponChamsApplyPov,
+        weaponChamsApplyThirdPerson: this.settings.weaponChamsApplyThirdPerson,
+        rocketChamsEnabled: this.settings.rocketChamsEnabled,
+        rocketChamsStyle: this.settings.rocketChamsStyle,
+        rocketChamsColor: this.settings.rocketChamsColor,
+        rocketChamsColor2: this.settings.rocketChamsColor2,
+        animSpeed: this.settings.ghostChamsAnimSpeed,
+        patternScale: this.settings.ghostChamsPatternScale,
+      };
       if (this.syncLabActive && this.syncLabDimOthers && this.syncLabSelectedSlot !== null) {
         slot.ghost.setOpacity(
           i === this.syncLabSelectedSlot
@@ -2344,6 +2389,7 @@ export class DualPovRenderer {
       slot.proj.setGhostOpacity(this.settings.ghostProjectileOpacity);
       slot.proj.setFxConfig(projFx);
       slot.proj.setVisualConfig(this.settings.projectileScale, this.settings.tracersXRay);
+      slot.proj.setChamsConfig(slot.ghost.weaponChamsConfig);
       slot.smoke.setRunnerColor(numCol);
       if (slot.shotMarks && colorsChanged) {
         slot.shotMarks.setColor(numCol);
@@ -3169,7 +3215,10 @@ export class DualPovRenderer {
       this.settings.viewmodel,
       s.activeWeaponId,
       (s.flags & FLAG_ATTACKING) !== 0,
-      dt, s.demoTick / rate, lo ? (s.demoTick-shots[lo-1].spawnTick)/rate : Infinity,
+      dt,
+      s.demoTick / rate,
+      lo ? (s.demoTick - shots[lo - 1].spawnTick) / rate : Infinity,
+      s.ammoClip,
     );
     return true;
   }

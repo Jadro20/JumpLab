@@ -30,6 +30,7 @@ import {
   resolveCanonicalChamsMode,
 } from './render/ChamsStyles';
 import { SLOT_CSS_HEX } from './render/GhostPlayer';
+import { DEFAULT_WEAPON_CHAMS_CONFIG } from './render/WeaponChams';
 import {
   fetchRunTrack,
   fetchUpdateInfo,
@@ -82,6 +83,9 @@ export const DEFAULT_VIEWER_SETTINGS: ViewerSettings = {
   aspect: 'fill',
   fovDesired: 90,
   viewmodel: 'right',
+  viewmodelFov: 70,
+  viewmodelMinmode: false,
+  ...DEFAULT_WEAPON_CHAMS_CONFIG,
   showTriggers: false,
   showPlayerclips: false,
   showCheckpoints: false,

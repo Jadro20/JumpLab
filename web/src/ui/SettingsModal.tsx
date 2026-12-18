@@ -39,6 +39,11 @@ import { finishes, sheens, weaponEffects } from '../render/WeaponSurface';
 import { ExplosionMarkStyle } from '../render/ShotMarksRenderer';
 import { TrailColorMode, TrailWindowMode } from '../render/TrajectoryRibbon';
 import { ViewmodelStyle } from '../render/ViewmodelOverlay';
+import {
+  RocketChamsSection,
+  ViewmodelTuningSection,
+  WeaponChamsSection,
+} from './WeaponAndRocketChamsSection';
 import { CacheStats, clearCache, fetchConfig, patchConfig, type UpdateInfo } from './api';
 
 interface SettingsModalProps {
@@ -1275,6 +1280,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {Object.entries(weaponEffects).map(([key,label])=><option key={key} value={key}>{label}</option>)}
           </select>
         </label>
+        {/* Viewmodel FOV, Minmode & Weapon Chams Studio */}
+        <ViewmodelTuningSection
+          viewerSettings={viewerSettings}
+          onChangeViewerSettings={onChangeViewerSettings}
+        />
+        <WeaponChamsSection
+          viewerSettings={viewerSettings}
+          onChangeViewerSettings={onChangeViewerSettings}
+        />
       </section>}
 
       {page === 'projectiles' && <section>
@@ -1288,6 +1302,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           />
           Show Rockets / Stickies / Pipes
         </label>
+        {/* Rocket & Projectile Chams Studio */}
+        <RocketChamsSection
+          viewerSettings={viewerSettings}
+          onChangeViewerSettings={onChangeViewerSettings}
+        />
         <label className="flex items-start gap-2 cursor-pointer text-zinc-200">
           <input
             type="checkbox"

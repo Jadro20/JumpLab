@@ -27,6 +27,23 @@ pub const WEAPON_STICKYBOMB: u16 = 3;
 pub const WEAPON_GRENADE_LAUNCHER: u16 = 4;
 pub const WEAPON_SHOTGUN: u16 = 5;
 pub const WEAPON_MELEE: u16 = 6;
+// Extended jump loadout weapons (v1.4.0, backwards-compatible u16 IDs)
+pub const WEAPON_ROCKET_JUMPER: u16 = 7;
+pub const WEAPON_COW_MANGLER: u16 = 8;
+pub const WEAPON_BEGGARS_BAZOOKA: u16 = 9;
+pub const WEAPON_DIRECT_HIT: u16 = 10;
+pub const WEAPON_BLACK_BOX: u16 = 11;
+pub const WEAPON_LIBERTY_LAUNCHER: u16 = 12;
+pub const WEAPON_AIR_STRIKE: u16 = 13;
+pub const WEAPON_RESERVE_SHOOTER: u16 = 14;
+pub const WEAPON_PANIC_ATTACK: u16 = 15;
+pub const WEAPON_STICKY_JUMPER: u16 = 16;
+pub const WEAPON_SCOTTISH_RESISTANCE: u16 = 17;
+pub const WEAPON_QUICKIEBOMB: u16 = 18;
+pub const WEAPON_IRON_BOMBER: u16 = 19;
+pub const WEAPON_LOOSE_CANNON: u16 = 20;
+pub const WEAPON_LOCH_N_LOAD: u16 = 21;
+pub const WEAPON_MARKET_GARDENER: u16 = 22;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]

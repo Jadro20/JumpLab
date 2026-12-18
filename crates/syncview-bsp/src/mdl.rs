@@ -762,9 +762,14 @@ pub fn compile_standalone_mdl_to_bundle(
     if manifest_path.is_file() && out_dir.join("geometry.bin").is_file() {
         if let Ok(raw) = fs::read_to_string(&manifest_path) {
             if let Ok(m) = serde_json::from_str::<StandaloneModelManifest>(&raw) {
-                let anims_ok =
-                    !matches!(model_key, "soldier" | "soldier_blu" | "demo" | "demo_blu")
-                        || m.animations.len() >= 5;
+                let anims_ok = match model_key {
+                    "soldier" | "soldier_blu" | "demo" | "demo_blu" => m.animations.len() >= 10,
+                    "pov_soldier_arms" | "pov_demo_arms" => m.animations.len() >= 12,
+                    "pov_rocketlauncher" | "pov_stickybomb" | "pov_grenadelauncher" => {
+                        m.animations.len() >= 3
+                    }
+                    _ => true,
+                };
                 if m.version == STANDALONE_MODEL_VERSION && anims_ok {
                     return Ok(m);
                 }
@@ -969,8 +974,89 @@ pub fn compile_standalone_mdl_to_bundle(
     let mut animations = Vec::new();
     let mut animations_url = None;
     let anim_spec: Option<(&str, &[(&str, &str)])> = match model_key {
-        "pov_rocketlauncher" | "pov_stickybomb" | "pov_grenadelauncher" =>
-            Some((model_vpk_path, &[("idle", "@idle"), ("fire", "@fire")])),
+        "pov_soldier_arms" => Some((
+            "models/weapons/c_models/c_soldier_animations.mdl",
+            &[
+                // Rocket launchers (stock, jumper, beggar's, direct hit, black box, liberty, air strike)
+                ("rl_idle", "@dh_idle"),
+                ("rl_fire", "@dh_fire"),
+                ("rl_draw", "@dh_draw"),
+                ("rl_reload_start", "@dh_reload_start"),
+                ("rl_reload_loop", "@dh_reload_loop"),
+                ("rl_reload_finish", "@dh_reload_finish"),
+                // The Original (center-fire Quake RPG)
+                ("orig_idle", "@bet_idle"),
+                ("orig_fire", "@bet_fire"),
+                ("orig_draw", "@bet_draw"),
+                ("orig_reload_start", "@bet_reload_start"),
+                ("orig_reload_loop", "@bet_reload_loop"),
+                ("orig_reload_finish", "@bet_reload_finish"),
+                // Cow Mangler 5000 reload override
+                ("mangler_reload_start", "@mangler_reload_start"),
+                ("mangler_reload_loop", "@mangler_reload_loop"),
+                ("mangler_reload_finish", "@mangler_reload_finish"),
+                // Soldier shotguns (stock, reserve shooter, panic attack)
+                ("sg_idle", "@idle"),
+                ("sg_fire", "@fire"),
+                ("sg_draw", "@draw"),
+                ("sg_reload_start", "@reload_start"),
+                ("sg_reload_loop", "@reload_loop"),
+                ("sg_reload_end", "@reload_end"),
+                // Soldier melee (shovel, market gardener)
+                ("melee_idle", "@s_idle"),
+                ("melee_fire", "@s_swing_a"),
+                ("melee_draw", "@s_draw"),
+            ],
+        )),
+        "pov_demo_arms" => Some((
+            "models/weapons/c_models/c_demo_animations.mdl",
+            &[
+                // Stickybomb launchers (stock, sticky jumper, scottish resistance, quickiebomb)
+                ("sb_idle", "@sb_idle"),
+                ("sb_fire", "@sb_fire"),
+                ("sb_draw", "@sb_draw"),
+                ("sb_reload_start", "@sb_reload_start"),
+                ("sb_reload_loop", "@sb_reload_loop"),
+                ("sb_reload_end", "@sb_reload_end"),
+                // Grenade launchers (stock, iron bomber, loose cannon)
+                ("gl_idle", "@g_idle"),
+                ("gl_fire", "@g_fire"),
+                ("gl_draw", "@g_draw"),
+                ("gl_reload_start", "@g_reload_start"),
+                ("gl_reload_loop", "@g_reload_loop"),
+                ("gl_reload_end", "@g_reload_end"),
+                // Loch-n-Load reload override
+                ("loch_reload_start", "@loch_reload_start"),
+                ("loch_reload_loop", "@loch_reload_loop"),
+                ("loch_reload_end", "@loch_reload_end"),
+                // Demoman melee (bottle)
+                ("melee_idle", "@b_idle"),
+                ("melee_fire", "@b_swing_a"),
+                ("melee_draw", "@b_draw"),
+            ],
+        )),
+        "pov_rocketlauncher" => Some((
+            model_vpk_path,
+            &[
+                ("idle", "@idle"),
+                ("fire", "@fire"),
+                ("draw", "@draw"),
+                ("reload_start", "@reload_start"),
+                ("reload_loop", "@reload_loop"),
+                ("reload_finish", "@reload_finish"),
+            ],
+        )),
+        "pov_stickybomb" | "pov_grenadelauncher" => Some((
+            model_vpk_path,
+            &[
+                ("idle", "@idle"),
+                ("fire", "@fire"),
+                ("draw", "@draw"),
+                ("reload_start", "@reload_start"),
+                ("reload_loop", "@reload_loop"),
+                ("reload_end", "@reload_end"),
+            ],
+        )),
         "soldier" | "soldier_blu" => Some((
             "models/player/soldier_animations.mdl",
             &[
@@ -979,6 +1065,12 @@ pub fn compile_standalone_mdl_to_bundle(
                 ("airwalk", "@airwalk_primary"),
                 ("crouch_idle", "@crouch_primary"),
                 ("crouch_walk", "a_crouch_walkn_primary"),
+                // Shotgun (secondary) poses for accurate 3rd-person holding
+                ("stand_secondary", "@stand_secondary"),
+                ("run_secondary", "a_runn_secondary"),
+                ("airwalk_secondary", "@airwalk_secondary"),
+                ("crouch_idle_secondary", "@crouch_secondary"),
+                ("crouch_walk_secondary", "a_crouch_walkn_crouch_walk_secondary"),
             ],
         )),
         "demo" | "demo_blu" => Some((
@@ -989,6 +1081,12 @@ pub fn compile_standalone_mdl_to_bundle(
                 ("airwalk", "@airwalk_secondary"),
                 ("crouch_idle", "@crouch_secondary"),
                 ("crouch_walk", "a_crouch_walkn_crouch_walk_secondary"),
+                // Grenade launcher (primary) poses for accurate 3rd-person holding
+                ("stand_primary", "@stand_primary"),
+                ("run_primary", "a_runn_primary"),
+                ("airwalk_primary", "@airwalk_primary"),
+                ("crouch_idle_primary", "@crouch_primary"),
+                ("crouch_walk_primary", "a_crouch_walkn_primary"),
             ],
         )),
         _ => None,

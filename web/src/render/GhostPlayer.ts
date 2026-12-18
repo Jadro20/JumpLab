@@ -1,14 +1,22 @@
 import * as THREE from 'three';
 import { WeaponAppearance, WeaponSurface } from './WeaponSurface';
 import {
+  applyChamsToShaderMaterial,
+  resolveWeaponChamsUniforms,
+  type WeaponAndProjectileChamsConfig,
+} from './WeaponChams';
+import {
+  isGrenadeWeapon,
+  isShotgunWeapon,
+  resolveWeaponDef,
+  resolveWeaponModelKey,
+} from './WeaponCatalog';
+import {
   FLAG_ATTACKING,
   FLAG_DUCKING,
   FLAG_ON_GROUND,
   SampledPlayerState,
   WearableInfo,
-  WEAPON_GRENADE_LAUNCHER,
-  WEAPON_ORIGINAL,
-  WEAPON_STICKYBOMB,
 } from '../engine/RunTrack';
 import { sourceToThree } from '../engine/coords';
 import { SharedLightingUniforms } from './DynamicLights';
@@ -220,6 +228,7 @@ const GHOST_XRAY_FRAG = /* glsl */ `
 
 // Pre-allocated scratch math objects (zero per-frame heap allocations!)
 const _tmpCol = new THREE.Color();
+const _tmpCol2 = new THREE.Color();
 const _posThree = new THREE.Vector3();
 const _aimDir = new THREE.Vector3();
 const _aimTarget = new THREE.Vector3();
@@ -406,6 +415,7 @@ export class GhostPlayer {
   // EF_BONEMERGE held weapon & equipped cosmetics
   private weaponAttach: BonemergedAttachment | null = null;
   weaponAppearance?: WeaponAppearance;
+  weaponChamsConfig?: WeaponAndProjectileChamsConfig;
   private weaponSurface?: WeaponSurface;
   private weaponRequestedKey: Tf2ModelKey | null = null;
   private currentCosmetics: WearableInfo[] = [];
@@ -1253,16 +1263,30 @@ export class GhostPlayer {
     const moving = state.horizontalSpeed > 26;
     const attacking = (state.flags & FLAG_ATTACKING) !== 0;
 
-    let desiredClip = 'stand';
+    // 3rd-person weapon-hold pose selection (Soldier shotgun secondary / Demo grenade launcher primary)
+    const useSoldierSecondary =
+      this.playerClassKey === 'soldier' &&
+      isShotgunWeapon(state.activeWeaponId) &&
+      model.animations.has('stand_secondary');
+    const useDemoPrimary =
+      this.playerClassKey === 'demo' &&
+      isGrenadeWeapon(state.activeWeaponId) &&
+      model.animations.has('stand_primary');
+    const poseSuffix = useSoldierSecondary ? '_secondary' : useDemoPrimary ? '_primary' : '';
+
+    let desiredClip = 'stand' + poseSuffix;
     if (ducking && moving) {
       // Matches TF2's authentic ground & mid-air crouch-walk leg cycling when moving while crouched
-      desiredClip = 'crouch_walk';
+      desiredClip = 'crouch_walk' + poseSuffix;
     } else if (ducking) {
-      desiredClip = 'crouch_idle';
+      desiredClip = 'crouch_idle' + poseSuffix;
     } else if (inAir) {
-      desiredClip = 'airwalk';
+      desiredClip = 'airwalk' + poseSuffix;
     } else if (moving) {
-      desiredClip = 'run';
+      desiredClip = 'run' + poseSuffix;
+    }
+    if (!model.animations.has(desiredClip)) {
+      desiredClip = desiredClip.replace(poseSuffix, '');
     }
 
     if (desiredClip !== this.activeClipName) {
@@ -1377,14 +1401,54 @@ export class GhostPlayer {
     this.updateMaterialTime(elapsedSeconds);
 
     if (this.modelStyle === 'tf2') {
-      if (this.weaponAppearance) this.weaponSurface?.update(this.weaponAppearance, state.demoTick/tickRate, this.useBluSkin, this.currentOpacity);
-      let desiredWeapon: Tf2ModelKey =
-        this.playerClassKey === 'demo' ? 'stickybomb' : 'rocketlauncher';
-      if (state.activeWeaponId === WEAPON_ORIGINAL) desiredWeapon = 'original';
-      else if (state.activeWeaponId === WEAPON_STICKYBOMB) desiredWeapon = 'stickybomb';
-      else if (state.activeWeaponId === WEAPON_GRENADE_LAUNCHER) desiredWeapon = 'grenadelauncher';
+      if (this.weaponAppearance) {
+        this.weaponSurface?.update(
+          this.weaponAppearance,
+          state.demoTick / tickRate,
+          this.useBluSkin,
+          this.currentOpacity,
+        );
+      }
+      const wepDef = resolveWeaponDef(state.activeWeaponId, this.playerClassKey);
+      const desiredWeapon = resolveWeaponModelKey(wepDef, this.useBluSkin);
       if (desiredWeapon !== this.weaponRequestedKey) {
         this.ensureTf2WeaponLoaded(desiredWeapon);
+      }
+      // Apply 3rd-person Weapon Chams override (reuses all 20 Chams Studio styles)
+      if (this.weaponAttach && this.weaponChamsConfig) {
+        const resolvedWepChams = resolveWeaponChamsUniforms(
+          this.weaponChamsConfig,
+          false,
+          this.colorHex,
+          _tmpCol,
+          _tmpCol2,
+        );
+        if (resolvedWepChams.enabled) {
+          for (let i = 0; i < this.weaponAttach.materials.length; i++) {
+            const m = this.weaponAttach.materials[i];
+            applyChamsToShaderMaterial(m, resolvedWepChams, elapsedSeconds, this.currentOpacity);
+            if (m.uniforms.uStandardMode) m.uniforms.uStandardMode.value = 0.0;
+            if (!m.transparent) {
+              m.transparent = true;
+              m.needsUpdate = true;
+            }
+          }
+        } else {
+          // Restore player Chams style on held weapon when Weapon Chams is off
+          const wantStd = this.isStandardMode();
+          for (let i = 0; i < this.weaponAttach.materials.length; i++) {
+            const m = this.weaponAttach.materials[i];
+            if (m.uniforms.uChamsStyle) m.uniforms.uChamsStyle.value = this.chamsStyleIndex;
+            if (m.uniforms.uColor) m.uniforms.uColor.value.setHex(this.colorHex);
+            if (m.uniforms.uColor2) m.uniforms.uColor2.value.copy(this.chamsSecondaryColor);
+            if (m.uniforms.uStandardMode) m.uniforms.uStandardMode.value = wantStd ? 1.0 : 0.0;
+            const wantTrans = !wantStd || Boolean(m.userData.vmtTranslucent);
+            if (m.transparent !== wantTrans) {
+              m.transparent = wantTrans;
+              m.needsUpdate = true;
+            }
+          }
+        }
       }
     }
 
