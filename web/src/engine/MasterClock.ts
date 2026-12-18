@@ -1,9 +1,12 @@
 import { RunTrack } from './RunTrack';
+import { evaluateSpeedRamp, SpeedRampConfig } from './SpeedRamp';
 
 export interface ClockStateSnapshot {
   playing: boolean;
   reverse: boolean;
   speed: number;
+  effectiveSpeed: number;
+  speedRampEnabled: boolean;
   relativeTick: number;
   minRelativeTick: number;
   maxRelativeTick: number;
@@ -27,6 +30,7 @@ export class MasterTickClock {
   reverse = false;
   seekRevision = 0;
   speed = 1.0;
+  speedRamp: SpeedRampConfig | null = null;
   tickRate = 200 / 3;
 
   /** Fractional ticks relative to `runStartTick` (0 = exact run start). */
@@ -86,11 +90,29 @@ export class MasterTickClock {
     }
   }
 
+  getEffectiveSpeed(atTick: number = this.relativeTick): number {
+    if (this.speedRamp && this.speedRamp.enabled && this.speedRamp.keyframes.length > 0) {
+      return evaluateSpeedRamp(this.speedRamp, atTick, this.speed);
+    }
+    return this.speed;
+  }
+
   advance(dtSeconds: number): void {
     if (!this.playing) return;
     const clampedDt = Math.min(dtSeconds, 0.1);
     const dir = this.reverse ? -1 : 1;
-    this.relativeTick += clampedDt * this.tickRate * this.speed * dir;
+    if (this.speedRamp && this.speedRamp.enabled && this.speedRamp.keyframes.length > 0) {
+      // 4-step midpoint integration keeps steep speed ramps accurate & frame-rate independent
+      const subDt = clampedDt / 4;
+      for (let i = 0; i < 4; i++) {
+        const s0 = this.getEffectiveSpeed(this.relativeTick);
+        const midTick = this.relativeTick + subDt * 0.5 * this.tickRate * s0 * dir;
+        const sMid = this.getEffectiveSpeed(midTick);
+        this.relativeTick += subDt * this.tickRate * sMid * dir;
+      }
+    } else {
+      this.relativeTick += clampedDt * this.tickRate * this.speed * dir;
+    }
 
     if (this.loopEnabled && this.loopA !== null && this.loopB !== null) {
       const lo = Math.min(this.loopA, this.loopB);
@@ -178,6 +200,8 @@ export class MasterTickClock {
       playing: this.playing,
       reverse: this.reverse,
       speed: this.speed,
+      effectiveSpeed: this.getEffectiveSpeed(),
+      speedRampEnabled: Boolean(this.speedRamp?.enabled && this.speedRamp.keyframes.length > 0),
       relativeTick: this.relativeTick,
       minRelativeTick: this.minRelativeTick,
       maxRelativeTick: this.maxRelativeTick,

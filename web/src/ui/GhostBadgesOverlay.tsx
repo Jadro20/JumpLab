@@ -579,6 +579,7 @@ interface GhostBadgesOverlayProps {
   onToggleRocketPovCue: (cueKey: string) => void;
   onSetAllRocketPovCues: (runId: string, cues: SyncCameraCue[], enableAll: boolean) => void;
   onJumpToSyncCue: (cue: SyncCameraCue) => void;
+  onOpenDirector?: () => void;
 }
 
 export const GhostBadgesOverlay: React.FC<GhostBadgesOverlayProps> = ({
@@ -641,6 +642,7 @@ export const GhostBadgesOverlay: React.FC<GhostBadgesOverlayProps> = ({
   onToggleRocketPovCue,
   onSetAllRocketPovCues,
   onJumpToSyncCue,
+  onOpenDirector,
 }) => {
   const [colorPickerSlot, setColorPickerSlot] = useState<number | null>(null);
   const [syncPickerOpen, setSyncPickerOpen] = useState(false);
@@ -1070,6 +1072,16 @@ export const GhostBadgesOverlay: React.FC<GhostBadgesOverlayProps> = ({
               >
                 <Navigation className="h-3.5 w-3.5" /> Free
               </button>
+              {onOpenDirector && (
+                <button
+                  type="button"
+                  title="Open Cinematics Director (3D Keyframe Paths, Speed Ramps, Bake Auto Drone)"
+                  onClick={onOpenDirector}
+                  className="flex items-center gap-1 whitespace-nowrap rounded border border-amber-500/40 bg-amber-500/15 px-2 py-1 font-semibold text-amber-300 hover:bg-amber-500/30"
+                >
+                  <Clapperboard className="h-3.5 w-3.5" /> Director
+                </button>
+              )}
             </div>
 
             {/* Predictive Drone Camera Dock (Shared Race -> Drone Cam) */}
@@ -1406,6 +1418,16 @@ export const GhostBadgesOverlay: React.FC<GhostBadgesOverlayProps> = ({
                         className="rounded p-0.5 text-zinc-500 hover:bg-zinc-800 hover:text-rose-300"
                       >
                         <Trash2 className="h-3 w-3" />
+                      </button>
+                    )}
+                    {onOpenDirector && (
+                      <button
+                        type="button"
+                        title="Open Cinematics Director (roll, Look-At, easing, speed ramp & Auto Drone baker)"
+                        onClick={onOpenDirector}
+                        className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300 hover:bg-amber-500/30"
+                      >
+                        Director
                       </button>
                     )}
                   </div>
