@@ -40,6 +40,7 @@ import {
   uploadLocalBspFile,
 } from './ui/api';
 import { BookmarksModal } from './ui/BookmarksModal';
+import { CinematicsDirectorPanel } from './ui/CinematicsDirectorPanel';
 import { ExportModal, LiveRecordLaunchConfig } from './ui/ExportModal';
 import {
   GhostBadges3DLayer,
@@ -221,6 +222,7 @@ export const App: React.FC = () => {
   const [stratStartTick, setStratStartTick] = useState<number | null>(null);
   const [stratSplits, setStratSplits] = useState<StratSplitEntry[] | null>(null);
   const [audioMixerOpen, setAudioMixerOpen] = useState(false);
+  const [directorOpen, setDirectorOpen] = useState(false);
   const [recapOpen, setRecapOpen] = useState(false);
   const [bookmarksOpen, setBookmarksOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
@@ -1756,6 +1758,10 @@ export const App: React.FC = () => {
                     onJumpCameraKeyframe={(id) => rendererRef.current?.jumpToCameraKeyframe(id)}
                     onClearCameraKeyframes={() => rendererRef.current?.clearCameraKeyframes()}
                     onToggleCameraPath={(active) => rendererRef.current?.setCameraPathActive(active)}
+                    onOpenDirector={() => {
+                      setAudioMixerOpen(false);
+                      setDirectorOpen((prev) => !prev);
+                    }}
                     onChangeDroneVersion={(ver) => updateViewerSettings({ droneVersion: ver })}
                     onChangeDronePreset={(preset) => updateViewerSettings({ dronePreset: preset })}
                     onResetDroneNudge={() => rendererRef.current?.resetDroneNudge()}
@@ -1845,6 +1851,63 @@ export const App: React.FC = () => {
 
           </div>
         </main>
+        {directorOpen && hasRuns && hud && rendererRef.current && (
+          <div className="stage-dock" data-side="right">
+            <CinematicsDirectorPanel
+              open={directorOpen}
+              onClose={() => setDirectorOpen(false)}
+              mapName={hud.mapName}
+              tickRate={hud.clock.tickRate}
+              relativeTick={hud.clock.relativeTick}
+              minRelativeTick={hud.clock.minRelativeTick}
+              maxRelativeTick={hud.clock.maxRelativeTick}
+              loopA={hud.clock.loopA}
+              loopB={hud.clock.loopB}
+              runners={slotMetas
+                .map((m, i) =>
+                  m
+                    ? {
+                        slotIndex: i,
+                        label: `${String.fromCharCode(65 + (i % 26))}: ${m.playerName}`,
+                        colorHex: viewerSettings.slotColors[i] ?? SLOT_CSS_HEX[i % SLOT_CSS_HEX.length],
+                      }
+                    : null,
+                )
+                .filter((x): x is { slotIndex: number; label: string; colorHex: string } => x !== null)}
+              keyframes={hud.cameraKeyframes}
+              cameraPathActive={hud.cameraPathActive}
+              selectedKeyframeId={hud.cameraPathSelectedId}
+              defaultLookAtSlot={hud.cameraPathLookAtSlot}
+              defaultLookAtHeight={hud.cameraPathLookAtHeight}
+              showGizmos={hud.cameraPathShowGizmos}
+              onAddKeyframe={handleAddCameraKeyframe}
+              onUpdateKeyframe={(id, patch) => rendererRef.current?.updateCameraKeyframe(id, patch)}
+              onRemoveKeyframe={(id) => rendererRef.current?.removeCameraKeyframe(id)}
+              onClearKeyframes={() => rendererRef.current?.clearCameraKeyframes()}
+              onJumpToKeyframe={(id) => rendererRef.current?.jumpToCameraKeyframe(id)}
+              onSelectKeyframe={(id) => rendererRef.current?.selectCameraKeyframe(id)}
+              onTogglePathActive={(active) => rendererRef.current?.setCameraPathActive(active)}
+              onChangeDefaultLookAt={(slot, height) =>
+                rendererRef.current?.setCameraPathLookAt(slot, height)
+              }
+              onToggleGizmos={(show) => rendererRef.current?.setCameraPathShowGizmos(show)}
+              onApplyCameraPathData={(data) => rendererRef.current?.applyCameraPathData(data)}
+              speedRamp={hud.speedRamp}
+              effectiveSpeed={hud.clock.effectiveSpeed}
+              onChangeSpeedRamp={(cfg) => rendererRef.current?.setSpeedRamp(cfg)}
+              droneVersion={viewerSettings.droneVersion}
+              droneStatus={hud.droneStatus}
+              droneFocusSlot={hud.droneFocus}
+              onBakeDrone={(opts) => {
+                const res = rendererRef.current?.bakeActiveDroneToKeyframes(opts) ?? null;
+                if (res && res.keyframes.length >= 2 && opts.activateAfterBake) {
+                  updateViewerSettings({ viewMode: 'shared-world', sharedCameraMode: 'freecam' });
+                }
+                return res;
+              }}
+            />
+          </div>
+        )}
         {audioMixerOpen && (
           <div className="stage-dock" data-side="right">
             <div

@@ -1,5 +1,6 @@
 import { DualPovRenderer } from '../modes/DualPovRenderer';
 import { drawSyncViewWatermark } from './ExportWatermark';
+import { estimateSpeedRampDurationSec } from './SpeedRamp';
 import {
   buildOpusHead,
   colorSpaceToWebmMetadata,
@@ -357,7 +358,10 @@ export async function runStudioExport(
   }
 
   const demoDurationSec = Math.max(0.1, (endTick - startTick) / tickRate);
-  const outputDurationSec = demoDurationSec / speed;
+  const outputDurationSec =
+    clock.speedRamp?.enabled && clock.speedRamp.keyframes.length > 0
+      ? Math.max(0.1, estimateSpeedRampDurationSec(clock.speedRamp, startTick, endTick, tickRate, speed))
+      : demoDurationSec / speed;
   const totalFrames = Math.max(2, Math.ceil(outputDurationSec * fps));
 
   onProgress({

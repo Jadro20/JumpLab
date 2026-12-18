@@ -12,7 +12,26 @@ import {
   TRI_BLOCK_LOS,
   TRI_COLLIDE,
 } from '../engine/BspCollider';
-import { CameraKeyframe, evaluateCameraPath } from '../engine/CameraPath';
+import {
+  CameraKeyframe,
+  CameraPathData,
+  evaluateCameraPath,
+  EvaluateCameraPathOptions,
+  loadCameraPath,
+  saveCameraPath,
+} from '../engine/CameraPath';
+import {
+  bakeDroneToKeyframes,
+  DroneBakeDensity,
+  DroneBakeResult,
+} from '../engine/DroneBaker';
+import {
+  createDefaultSpeedRamp,
+  loadSpeedRamp,
+  saveSpeedRamp,
+  SpeedRampConfig,
+} from '../engine/SpeedRamp';
+import { CameraPathVisual } from '../render/CameraPathVisual';
 import { waitForCapture } from '../engine/ExportReadiness';
 import { previewRatio, type Graphics } from '../engine/Performance';
 import {
@@ -319,6 +338,11 @@ export interface HudFrameSnapshot {
   refSlot: number;
   cameraKeyframes: CameraKeyframe[];
   cameraPathActive: boolean;
+  cameraPathLookAtSlot: number | null;
+  cameraPathLookAtHeight: number;
+  cameraPathShowGizmos: boolean;
+  cameraPathSelectedId: string | null;
+  speedRamp: SpeedRampConfig;
   recentShotEvent: ShotCadenceEvent | null;
   recentShotSlot: number;
   droneStatus: 'idle' | 'planning' | 'ready';
@@ -536,6 +560,12 @@ export class DualPovRenderer {
   // Cinematic Freecam Keyframe Path state
   private cameraKeyframes: CameraKeyframe[] = [];
   private cameraPathActive = false;
+  private cameraPathLookAtSlot: number | null = null;
+  private cameraPathLookAtHeight = 44;
+  private cameraPathShowGizmos = true;
+  private cameraPathSelectedId: string | null = null;
+  private cameraPathVisual = new CameraPathVisual();
+  private speedRamp: SpeedRampConfig = createDefaultSpeedRamp();
 
   // Predictive Wall-Aware Drone Camera state (Worker-backed BVH + Viterbi planner)
   private droneWorker: Worker | null = null;
@@ -647,6 +677,7 @@ export class DualPovRenderer {
     this.cameraB = new THREE.PerspectiveCamera(vFov, 16 / 9, 4, 28000);
     this.worldCamera = new THREE.PerspectiveCamera(vFov, 16 / 9, 4, 28000);
     this.scene.add(this.cameraA, this.cameraB, this.worldCamera);
+    this.scene.add(this.cameraPathVisual.group);
 
     // Allocate 5 run slots (A..E)
     for (let i = 0; i < MAX_RUN_SLOTS; i++) {
@@ -1236,7 +1267,104 @@ export class DualPovRenderer {
     this.rebuildComparisonsAndClock();
   }
 
-  // --- Cinematic Freecam Keyframe Path API ---
+  // --- Cinematic Freecam Keyframe Path & Director API ---
+
+  private resolveLookAtTarget = (
+    slotIndex: number,
+    heightOffset: number,
+    outTarget: THREE.Vector3,
+  ): boolean => {
+    const slot = this.slots[slotIndex];
+    if (!slot?.sample.valid) return false;
+    sourceToThree(
+      slot.sample.originX,
+      slot.sample.originY,
+      slot.sample.originZ + heightOffset,
+      outTarget,
+    );
+    return true;
+  };
+
+  private getCameraPathEvalOptions(): EvaluateCameraPathOptions {
+    return {
+      resolveLookAt: this.resolveLookAtTarget,
+      defaultLookAtSlot: this.cameraPathLookAtSlot,
+      defaultLookAtHeight: this.cameraPathLookAtHeight,
+    };
+  }
+
+  private persistCinematics(): void {
+    const mapName = this.world?.manifest.mapName;
+    if (!mapName) return;
+    saveCameraPath(mapName, this.getCameraPathData());
+    saveSpeedRamp(mapName, this.speedRamp);
+  }
+
+  private loadCinematicsForMap(mapName: string): void {
+    const savedPath = loadCameraPath(mapName);
+    if (savedPath) {
+      this.cameraKeyframes = savedPath.keyframes;
+      this.cameraPathLookAtSlot = savedPath.defaultLookAtSlot;
+      this.cameraPathLookAtHeight = savedPath.defaultLookAtHeight;
+      this.cameraPathShowGizmos = savedPath.showGizmos;
+    } else {
+      this.cameraKeyframes = [];
+      this.cameraPathLookAtSlot = null;
+      this.cameraPathLookAtHeight = 44;
+      this.cameraPathShowGizmos = true;
+    }
+    this.cameraPathSelectedId = null;
+    this.cameraPathActive = false;
+    this.cameraPathVisual.invalidate();
+
+    const savedRamp = loadSpeedRamp(mapName);
+    this.speedRamp = savedRamp ?? createDefaultSpeedRamp();
+    this.clock.speedRamp = this.speedRamp;
+  }
+
+  getCameraPathData(): CameraPathData {
+    return {
+      keyframes: this.cameraKeyframes,
+      defaultLookAtSlot: this.cameraPathLookAtSlot,
+      defaultLookAtHeight: this.cameraPathLookAtHeight,
+      showGizmos: this.cameraPathShowGizmos,
+    };
+  }
+
+  applyCameraPathData(data: CameraPathData): void {
+    this.cameraKeyframes = [...data.keyframes].sort((a, b) => a.relTick - b.relTick);
+    this.cameraPathLookAtSlot = data.defaultLookAtSlot;
+    this.cameraPathLookAtHeight = data.defaultLookAtHeight;
+    this.cameraPathShowGizmos = data.showGizmos;
+    if (this.cameraKeyframes.length < 2) {
+      this.cameraPathActive = false;
+    }
+    this.cameraPathSelectedId = this.cameraKeyframes[0]?.id ?? null;
+    this.cameraPathVisual.invalidate();
+    this.persistCinematics();
+    this.emitHudNow();
+  }
+
+  selectCameraKeyframe(id: string | null): void {
+    this.cameraPathSelectedId = id;
+    this.emitHudNow();
+  }
+
+  setCameraPathLookAt(slot: number | null, height?: number): void {
+    this.cameraPathLookAtSlot = slot;
+    if (height !== undefined && Number.isFinite(height)) {
+      this.cameraPathLookAtHeight = Math.max(-64, Math.min(256, height));
+    }
+    this.cameraPathVisual.invalidate();
+    this.persistCinematics();
+    this.emitHudNow();
+  }
+
+  setCameraPathShowGizmos(show: boolean): void {
+    this.cameraPathShowGizmos = show;
+    this.persistCinematics();
+    this.emitHudNow();
+  }
 
   addCameraKeyframe(): CameraKeyframe {
     const relTick = Math.round(this.clock.relativeTick);
@@ -1247,33 +1375,66 @@ export class DualPovRenderer {
       pos: pose.pos,
       yaw: pose.yaw,
       pitch: pose.pitch,
+      roll: 0,
       fov: this.settings.fovDesired,
+      easing: 'smooth',
     };
     // Replace existing keyframe within 3 ticks so tweaking is effortless (new array ref for React)
     const next = [...this.cameraKeyframes];
     const existingIdx = next.findIndex((k) => Math.abs(k.relTick - relTick) <= 3);
     if (existingIdx >= 0) {
+      kf.roll = next[existingIdx].roll ?? 0;
+      kf.easing = next[existingIdx].easing ?? 'smooth';
+      kf.lookAtSlot = next[existingIdx].lookAtSlot;
+      kf.lookAtHeight = next[existingIdx].lookAtHeight;
       next[existingIdx] = kf;
     } else {
       next.push(kf);
     }
     next.sort((a, b) => a.relTick - b.relTick);
     this.cameraKeyframes = next;
+    this.cameraPathSelectedId = kf.id;
+    this.cameraPathVisual.invalidate();
+    this.persistCinematics();
     this.emitHudNow();
     return kf;
   }
 
+  updateCameraKeyframe(id: string, patch: Partial<CameraKeyframe>): void {
+    const idx = this.cameraKeyframes.findIndex((k) => k.id === id);
+    if (idx < 0) return;
+    const prev = this.cameraKeyframes[idx];
+    const updated: CameraKeyframe = { ...prev, ...patch, id: prev.id };
+    const next = [...this.cameraKeyframes];
+    next[idx] = updated;
+    if (patch.relTick !== undefined) {
+      next.sort((a, b) => a.relTick - b.relTick);
+    }
+    this.cameraKeyframes = next;
+    this.cameraPathVisual.invalidate();
+    this.persistCinematics();
+    this.emitHudNow();
+  }
+
   removeCameraKeyframe(id: string): void {
     this.cameraKeyframes = this.cameraKeyframes.filter((k) => k.id !== id);
+    if (this.cameraPathSelectedId === id) {
+      this.cameraPathSelectedId = this.cameraKeyframes[0]?.id ?? null;
+    }
     if (this.cameraKeyframes.length < 2) {
       this.cameraPathActive = false;
     }
+    this.cameraPathVisual.invalidate();
+    this.persistCinematics();
     this.emitHudNow();
   }
 
   clearCameraKeyframes(): void {
     this.cameraKeyframes = [];
+    this.cameraPathSelectedId = null;
     this.cameraPathActive = false;
+    this.cameraPathVisual.invalidate();
+    this.persistCinematics();
     this.emitHudNow();
   }
 
@@ -1281,6 +1442,7 @@ export class DualPovRenderer {
     const kf = this.cameraKeyframes.find((k) => k.id === id);
     if (!kf) return;
     this.cameraPathActive = false;
+    this.cameraPathSelectedId = kf.id;
     this.setFreeCamPose({ pos: kf.pos, yaw: kf.yaw, pitch: kf.pitch });
     this.clock.seekRelativeTick(kf.relTick);
     this.emitHudNow();
@@ -1300,6 +1462,7 @@ export class DualPovRenderer {
         _pathPos,
         _pathQuat,
         this.settings.fovDesired,
+        this.getCameraPathEvalOptions(),
       );
       this.freePos.copy(_pathPos);
       _pathEuler.setFromQuaternion(_pathQuat, 'YXZ');
@@ -1312,6 +1475,55 @@ export class DualPovRenderer {
       document.exitPointerLock?.();
     }
     this.emitHudNow();
+  }
+
+  getSpeedRamp(): SpeedRampConfig {
+    return this.speedRamp;
+  }
+
+  setSpeedRamp(config: SpeedRampConfig): void {
+    const sorted = [...config.keyframes].sort((a, b) => a.relTick - b.relTick);
+    this.speedRamp = { enabled: config.enabled, keyframes: sorted };
+    this.clock.speedRamp = this.speedRamp;
+    this.persistCinematics();
+    this.emitHudNow();
+  }
+
+  bakeActiveDroneToKeyframes(opts: {
+    startRelTick: number;
+    endRelTick: number;
+    density: DroneBakeDensity;
+    lookAtSlot?: number | null;
+    activateAfterBake?: boolean;
+  }): DroneBakeResult | null {
+    const slotIdx = this.getEffectiveDroneSlot();
+    const plan = this.getDisplayedDronePlan(slotIdx);
+    const track = this.slots[slotIdx]?.track;
+    if (!plan || plan.tickCount === 0) return null;
+
+    const runStartTick = plan.focus ? 0 : (track?.metadata.runStartTick ?? 0);
+    const slotOffset = plan.focus ? 0 : (this.clock.offsets[slotIdx] || 0);
+    const result = bakeDroneToKeyframes(plan, {
+      startRelTick: opts.startRelTick,
+      endRelTick: opts.endRelTick,
+      runStartTick,
+      slotOffset,
+      density: opts.density,
+      lookAtSlot: opts.lookAtSlot,
+    });
+    if (result.keyframes.length === 0) return result;
+
+    this.cameraKeyframes = result.keyframes;
+    this.cameraPathSelectedId = result.keyframes[0].id;
+    this.cameraPathVisual.invalidate();
+    if (opts.activateAfterBake && result.keyframes.length >= 2) {
+      this.settings.viewMode = 'shared-world';
+      this.settings.sharedCameraMode = 'freecam';
+      this.cameraPathActive = true;
+    }
+    this.persistCinematics();
+    this.emitHudNow();
+    return result;
   }
 
   getFreeCamPose(): { pos: [number, number, number]; yaw: number; pitch: number } {
@@ -2238,8 +2450,7 @@ export class DualPovRenderer {
     this.scene.add(this.world.root);
     this.recomputeCheckpointSplits();
     this.freeCamInitialized = false;
-    this.cameraKeyframes = [];
-    this.cameraPathActive = false;
+    this.loadCinematicsForMap(loaded.manifest.mapName);
 
     // Reset map-scoped drone plans and build BSP triangle BVH off-thread
     this.mainCollider = null;
@@ -2354,6 +2565,11 @@ export class DualPovRenderer {
       refSlot,
       cameraKeyframes: this.cameraKeyframes,
       cameraPathActive: this.cameraPathActive,
+      cameraPathLookAtSlot: this.cameraPathLookAtSlot,
+      cameraPathLookAtHeight: this.cameraPathLookAtHeight,
+      cameraPathShowGizmos: this.cameraPathShowGizmos,
+      cameraPathSelectedId: this.cameraPathSelectedId,
+      speedRamp: this.speedRamp,
       recentShotEvent,
       recentShotSlot: focusSlot,
       droneStatus,
@@ -2579,6 +2795,7 @@ export class DualPovRenderer {
     this.renderer.setClearColor(0x09090b, 1);
     this.renderer.clear();
 
+    this.cameraPathVisual.group.visible = false;
     const badges: ProjectedGhostBadge[] = [];
 
     if (this.settings.viewMode === 'pov-ghost') {
@@ -2631,7 +2848,9 @@ export class DualPovRenderer {
       this.slots[0].track !== null &&
       this.slots[1].track !== null;
 
-    const maxTickDelta = Math.max(40, Math.ceil(this.clock.speed * 24));
+    const effSpeed = this.clock.getEffectiveSpeed();
+    const audioRate = this.clock.speedRamp?.enabled ? effSpeed : 1.0;
+    const maxTickDelta = Math.max(40, Math.ceil(effSpeed * 24));
     const sought = this.audioSeekRevision !== this.clock.seekRevision;
     this.audioSeekRevision = this.clock.seekRevision;
     let scrubbed = sought;
@@ -2658,14 +2877,14 @@ export class DualPovRenderer {
         : mode === 'dual-pov' && (ownPov ? i : activeFocusIdx) === 1 ? this.cameraB : this.cameraA;
       _listenerRight.set(1, 0, 0).applyQuaternion(camera.quaternion);
       const cues = replayCues(slot.track);
-      const ticksPerSecond = this.clock.tickRate * this.clock.speed;
+      const ticksPerSecond = this.clock.tickRate * effSpeed;
       for (let k = nextCue(cues, prev); k < cues.length && cues[k].tick <= demoTick; k++) {
         const cue = cues[k];
         _soundPos.set(cue.x, cue.y, cue.z).sub(camera.position);
         const distance = ownPov && cue.kind === 'launch' ? 0 : _soundPos.length();
         const pan = distance > 1 ? _soundPos.dot(_listenerRight) / Math.max(distance, 80) : 0;
         this.sound.play(cue, distance, pan, ghost,
-          (cue.tick - demoTick) / ticksPerSecond, (cue.tick - prev) / ticksPerSecond);
+          (cue.tick - demoTick) / ticksPerSecond, (cue.tick - prev) / ticksPerSecond, audioRate);
       }
     }
 
@@ -3045,6 +3264,7 @@ export class DualPovRenderer {
         _pathPos,
         _pathQuat,
         this.settings.fovDesired,
+        this.getCameraPathEvalOptions(),
       );
       this.worldCamera.position.copy(_pathPos);
       this.worldCamera.quaternion.copy(_pathQuat);
@@ -3079,6 +3299,20 @@ export class DualPovRenderer {
         slot.proj.group.visible;
     }
 
+    // Render editable 3D keyframe spline/frustum gizmos only while editing in shared-world
+    const showPathGizmos =
+      this.cameraPathShowGizmos &&
+      !this.offlineExportActive &&
+      !(this.clock.playing && this.cameraPathActive) &&
+      this.cameraKeyframes.length > 0;
+    this.cameraPathVisual.update(
+      this.cameraKeyframes,
+      this.cameraPathSelectedId,
+      this.settings.fovDesired,
+      showPathGizmos,
+      this.getCameraPathEvalOptions(),
+    );
+
     this.renderer.setViewport(0, 0, fullW, fullH);
     this.renderer.setScissor(0, 0, fullW, fullH);
     this.renderer.render(this.scene, this.worldCamera);
@@ -3092,6 +3326,7 @@ export class DualPovRenderer {
     fullH: number,
     badges: ProjectedGhostBadge[],
   ): void {
+    this.cameraPathVisual.group.visible = false;
     const validA = this.positionPovCamera(0, this.cameraA, this.vmA, dt);
     const validB = this.positionPovCamera(1, this.cameraB, this.vmB, dt);
     const hasA = this.slots[0].track !== null;
@@ -3285,6 +3520,7 @@ export class DualPovRenderer {
 
   dispose(): void {
     this.clearPreviewLine();
+    this.cameraPathVisual.dispose();
     this.disposed = true;
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;

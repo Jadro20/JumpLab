@@ -8,6 +8,7 @@ export interface OfflineSoundEvent {
   tails: number;
   ghost: boolean;
   local: boolean;
+  playbackRate?: number;
 }
 
 interface Voice {
@@ -153,15 +154,16 @@ export class SoundEngine {
   }
 
   play(cue: Pick<ReplayCue,'kind'|'projKind'|'original'|'variant'>, distance: number, direction: number,
-    ghost: boolean, fromFrameEnd: number, fromFrameStart: number) {
+    ghost: boolean, fromFrameEnd: number, fromFrameStart: number, playbackRate = 1.0) {
     if (this.muted || this.level <= 0) return;
     const mix = this.mix;
     const falloff = 1 / (1 + Math.max(0,distance - 100)*mix.distance / 540);
     const gain = 0.82 * mix[cue.kind] * (ghost ? mix.ghost : 1) * falloff;
     if (gain * this.level < 0.001) return;
+    const clampedRate = Number.isFinite(playbackRate) ? Math.max(0.15, Math.min(4.0, playbackRate)) : 1.0;
     const ev: OfflineSoundEvent = {
       timeSec: 0, key: cueSample(cue, mix), gain, pan: direction * mix.width,
-      tails: mix.tails, ghost, local: this.useTf2Sounds,
+      tails: mix.tails, ghost, local: this.useTf2Sounds, playbackRate: clampedRate,
     };
     if (this.capture) {
       ev.timeSec = Math.max(0, this.captureTime + fromFrameEnd);
@@ -198,18 +200,23 @@ export class SoundEngine {
     const compact = ev.key.startsWith('explode') || ev.key === 'quake_explode' ? 0.65 : 0.40;
     const short = Math.min(buffer.duration, compact);
     const length = short + ev.tails * (buffer.duration - short);
+    const rate = ev.playbackRate && Number.isFinite(ev.playbackRate)
+      ? Math.max(0.15, Math.min(4.0, ev.playbackRate))
+      : 1.0;
+    const wallLength = length / rate;
     const source = ctx.createBufferSource();
     source.buffer = buffer;
+    source.playbackRate.value = rate;
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(ev.gain, t);
     if (length < buffer.duration) {
-      gain.gain.setValueAtTime(ev.gain, t + length * 0.8);
-      gain.gain.linearRampToValueAtTime(0, t + length);
+      gain.gain.setValueAtTime(ev.gain, t + wallLength * 0.8);
+      gain.gain.linearRampToValueAtTime(0, t + wallLength);
     }
     const panner = ctx.createStereoPanner();
     panner.pan.value = Math.max(-1, Math.min(1, ev.pan));
     source.connect(gain).connect(panner).connect(bus);
-    const voice = {source, gain, end: t + length, ghost: ev.ghost};
+    const voice = {source, gain, end: t + wallLength, ghost: ev.ghost};
     voices.push(voice);
     source.onended = () => {
       source.disconnect(); gain.disconnect(); panner.disconnect();
