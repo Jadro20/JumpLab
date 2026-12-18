@@ -79,6 +79,8 @@ export class ViewmodelOverlay {
   private drawTimer = -1;
   private reloadTimer = -1;
   private reloadHoldTime = 0;
+  private hitscanSinceShot = -1;
+  private lastAttacking = false;
 
   // Reusable scratch math (zero per-frame heap allocations)
   private pos = new THREE.Vector3();
@@ -349,15 +351,28 @@ export class ViewmodelOverlay {
     }
 
     // Track weapon switch (triggers draw clip) and ammo increase (triggers reload clip)
+    const def = resolveWeaponDef(weaponId, this.playerClass, style);
     if (weaponId !== this.lastWeaponId) {
       if (this.lastWeaponId !== -1) {
         this.drawTimer = 0;
       }
       this.reloadTimer = -1;
+      this.hitscanSinceShot = -1;
       this.lastWeaponId = weaponId;
       this.lastAmmoClip = ammoClip;
+      this.lastAttacking = attacking;
     } else {
       if (this.drawTimer >= 0) this.drawTimer += dt;
+      if (ammoClip >= 0 && this.lastAmmoClip >= 0 && ammoClip < this.lastAmmoClip) {
+        // Hitscan / shotgun shot fired (ammo decremented)
+        this.hitscanSinceShot = 0;
+        this.reloadTimer = -1;
+      } else if ((def.animGroup === 'soldier_melee' || def.animGroup === 'demo_melee') && attacking && !this.lastAttacking) {
+        // Melee swing rising edge
+        this.hitscanSinceShot = 0;
+      } else if (this.hitscanSinceShot >= 0) {
+        this.hitscanSinceShot += dt;
+      }
       if (ammoClip >= 0 && this.lastAmmoClip >= 0 && ammoClip > this.lastAmmoClip) {
         this.reloadTimer = 0;
         this.reloadHoldTime = 0.85;
@@ -365,9 +380,15 @@ export class ViewmodelOverlay {
         this.reloadTimer += dt;
       }
       if (ammoClip >= 0) this.lastAmmoClip = ammoClip;
+      this.lastAttacking = attacking;
     }
 
-    const def = resolveWeaponDef(weaponId, this.playerClass, style);
+    const effectiveSinceShot =
+      sinceShot >= 0 && this.hitscanSinceShot >= 0
+        ? Math.min(sinceShot, this.hitscanSinceShot)
+        : sinceShot >= 0
+          ? sinceShot
+          : this.hitscanSinceShot;
     const effectiveStyle =
       style === 'original' || def.animGroup === 'orig' ? 'original' : style;
     const weaponKey = resolveWeaponModelKey(def, this.blue);
@@ -383,7 +404,7 @@ export class ViewmodelOverlay {
       wepEntry.mesh.visible = true;
 
       // Evaluate animation clip on arms & bonemerge weapon onto arms skeleton
-      const chosen = this.selectAnimationClip(armsEntry, def, time, sinceShot);
+      const chosen = this.selectAnimationClip(armsEntry, def, time, effectiveSinceShot);
       if (!this.sampleArmsClip(armsEntry, chosen.name, chosen.t, chosen.loop)) {
         this.sampleArmsClip(armsEntry, def.clips.idle, time, true);
       }

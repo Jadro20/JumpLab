@@ -12,6 +12,7 @@ import {
   WEAPON_LOCH_N_LOAD,
   WEAPON_LOOSE_CANNON,
   WEAPON_ORIGINAL,
+  WEAPON_PANIC_ATTACK,
   WEAPON_RESERVE_SHOOTER,
   WEAPON_ROCKET_JUMPER,
   WEAPON_SHOTGUN,
@@ -63,6 +64,7 @@ const SPECIAL_SOUND_WEAPONS = new Set<number>([
   WEAPON_AIR_STRIKE,
   WEAPON_SHOTGUN,
   WEAPON_RESERVE_SHOOTER,
+  WEAPON_PANIC_ATTACK,
   WEAPON_STICKY_JUMPER,
   WEAPON_LOOSE_CANNON,
   WEAPON_LOCH_N_LOAD,
@@ -91,6 +93,28 @@ export function replayCues(track: RunTrack): ReplayCue[] {
       y: player.originZ + player.viewOffsetZ, z: -player.originY });
     if (proj.hasDetonation) cues.push({ ...shared, kind: 'blast', tick: proj.endTick,
       x: proj.detX, y: proj.detZ, z: -proj.detY });
+  }
+  // Emit hitscan shotgun launch cues when ammoClip decrements while holding a shotgun
+  const n = track.ticks.length;
+  for (let i = 1; i < n; i++) {
+    const wid = track.activeWeaponId[i];
+    if (wid !== WEAPON_SHOTGUN && wid !== WEAPON_RESERVE_SHOOTER && wid !== WEAPON_PANIC_ATTACK) {
+      continue;
+    }
+    if (track.activeWeaponId[i - 1] === wid && track.ammoClip[i] < track.ammoClip[i - 1]) {
+      const tick = track.ticks[i];
+      cues.push({
+        kind: 'launch',
+        projKind: 0,
+        original: false,
+        variant: Math.abs(tick) % 3,
+        weaponId: wid,
+        tick,
+        x: track.originX[i],
+        y: track.originZ[i] + track.viewOffsetZ[i],
+        z: -track.originY[i],
+      });
+    }
   }
   cues.sort((a,b) => a.tick - b.tick);
   timelines.set(track, cues);
@@ -185,6 +209,6 @@ export function cueSample(
     return (['explode1', 'explode2', 'explode3'] as const)[cue.variant];
   }
   if (wid === WEAPON_RESERVE_SHOOTER) return 'reserve_shooter';
-  if (wid === WEAPON_SHOTGUN) return 'shotgun';
+  if (wid === WEAPON_SHOTGUN || wid === WEAPON_PANIC_ATTACK) return 'shotgun';
   return 'rocket';
 }
