@@ -451,19 +451,21 @@ export class ViewmodelOverlay {
 
       // Apply the POV runner's Player Chams to first-person hands & sleeves
       const armsStyleIndex = this.playerChams ? getChamsShaderIndex(this.playerChams.mode) : 0;
-      const armsChams: ResolvedChamsUniforms = {
+      const armsOpacity =
+        armsStyleIndex > 0 ? Math.max(0.25, Math.min(1.0, this.playerChams?.opacity ?? 1.0)) : 1.0;
+      const armsChamsFull: ResolvedChamsUniforms = {
         enabled: armsStyleIndex > 0,
         styleIndex: armsStyleIndex,
         color: _armsCol1.setHex(this.playerChams?.color ?? this.accent),
         color2: safeHexColor(this.playerChams?.color2 || DEFAULT_CHAMS_COLOR2, 0x22d3ee, _armsCol2),
         animSpeed: this.playerChams?.animSpeed ?? DEFAULT_CHAMS_ANIM_SPEED,
         patternScale: this.playerChams?.patternScale ?? DEFAULT_CHAMS_PATTERN_SCALE,
+        tintStrength: this.playerChams?.tintStrength ?? 0.28,
+        rimGlow: this.playerChams?.rimGlow ?? 0.72,
+        opacity: armsOpacity,
       };
-      const armsOpacity = armsChams.enabled
-        ? Math.max(0.25, Math.min(1.0, this.playerChams?.opacity ?? 1.0))
-        : 1.0;
       const armsTransparent =
-        armsChams.enabled &&
+        armsChamsFull.enabled &&
         (armsOpacity < 0.99 ||
           armsStyleIndex === 1 ||
           armsStyleIndex === 5 ||
@@ -475,13 +477,7 @@ export class ViewmodelOverlay {
         m.uniforms.uVmFovScale.value = fovScale;
         m.uniforms.uVmOffset.value.copy(this.vmOffset);
         if (m.uniforms.uBlue) m.uniforms.uBlue.value = this.blue ? 1.0 : 0.0;
-        applyChamsToShaderMaterial(m, armsChams, time, armsOpacity);
-        if (m.uniforms.uTintStrength) {
-          m.uniforms.uTintStrength.value = this.playerChams?.tintStrength ?? 0.28;
-        }
-        if (m.uniforms.uRimGlow) {
-          m.uniforms.uRimGlow.value = this.playerChams?.rimGlow ?? 0.72;
-        }
+        applyChamsToShaderMaterial(m, armsChamsFull, time, 1.0);
         if (m.transparent !== armsTransparent) {
           m.transparent = armsTransparent;
           m.needsUpdate = true;
@@ -504,7 +500,8 @@ export class ViewmodelOverlay {
       );
       const wantsTransparent =
         resolvedChams.enabled &&
-        (resolvedChams.styleIndex === 1 ||
+        (resolvedChams.opacity < 0.99 ||
+          resolvedChams.styleIndex === 1 ||
           resolvedChams.styleIndex === 5 ||
           resolvedChams.styleIndex === 10 ||
           resolvedChams.styleIndex === 11 ||

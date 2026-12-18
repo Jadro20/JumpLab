@@ -561,14 +561,22 @@ export class ProjectileRenderer {
       _chamsCol2,
     );
     if (resolvedProjChams.enabled) {
-      for (const m of this.rocketTf2Mats) {
-        applyChamsToShaderMaterial(m, resolvedProjChams, elapsedSec, projOp);
-      }
-      for (const m of this.stickyTf2Mats) {
-        applyChamsToShaderMaterial(m, resolvedProjChams, elapsedSec, projOp);
-      }
-      for (const m of this.pipeTf2Mats) {
-        applyChamsToShaderMaterial(m, resolvedProjChams, elapsedSec, projOp);
+      const wantsTrans =
+        projOp < 0.99 ||
+        resolvedProjChams.opacity < 0.99 ||
+        resolvedProjChams.styleIndex === 1 ||
+        resolvedProjChams.styleIndex === 5 ||
+        resolvedProjChams.styleIndex === 10 ||
+        resolvedProjChams.styleIndex === 11 ||
+        resolvedProjChams.styleIndex === 19;
+      for (const list of [this.rocketTf2Mats, this.stickyTf2Mats, this.pipeTf2Mats]) {
+        for (const m of list) {
+          applyChamsToShaderMaterial(m, resolvedProjChams, elapsedSec, projOp);
+          if (m.transparent !== wantsTrans) {
+            m.transparent = wantsTrans;
+            m.needsUpdate = true;
+          }
+        }
       }
       this.rocketMat.color.copy(resolvedProjChams.color);
       this.pipeMat.color.copy(resolvedProjChams.color);

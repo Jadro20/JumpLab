@@ -8,6 +8,10 @@ import {
   getChamsStyleDef,
   resolveCanonicalChamsMode,
 } from '../render/ChamsStyles';
+import {
+  type ChamsLookPreset,
+  ITEM_CHAMS_PRESETS,
+} from '../render/WeaponChams';
 import type { ViewerSettings } from '../modes/DualPovRenderer';
 
 interface ChamsPickerProps {
@@ -22,6 +26,17 @@ interface ChamsPickerProps {
   onChangeColor: (hex: string) => void;
   color2: string;
   onChangeColor2: (hex: string) => void;
+  animSpeed: number;
+  onChangeAnimSpeed: (v: number) => void;
+  patternScale: number;
+  onChangePatternScale: (v: number) => void;
+  tintStrength: number;
+  onChangeTintStrength: (v: number) => void;
+  rimGlow: number;
+  onChangeRimGlow: (v: number) => void;
+  opacity: number;
+  onChangeOpacity: (v: number) => void;
+  onApplyPreset: (preset: ChamsLookPreset) => void;
   extraControls?: React.ReactNode;
 }
 
@@ -37,6 +52,17 @@ const MiniChamsStudioPicker: React.FC<ChamsPickerProps> = ({
   onChangeColor,
   color2,
   onChangeColor2,
+  animSpeed,
+  onChangeAnimSpeed,
+  patternScale,
+  onChangePatternScale,
+  tintStrength,
+  onChangeTintStrength,
+  rimGlow,
+  onChangeRimGlow,
+  opacity,
+  onChangeOpacity,
+  onApplyPreset,
   extraControls,
 }) => {
   const [filter, setFilter] = useState<'all' | ChamsCategory>('all');
@@ -68,6 +94,35 @@ const MiniChamsStudioPicker: React.FC<ChamsPickerProps> = ({
       {enabled && (
         <div className="space-y-3 pt-1 border-t border-zinc-800/70">
           {extraControls}
+
+          {/* Independent Quick Presets */}
+          <div className="space-y-1">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+              Quick Presets
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {ITEM_CHAMS_PRESETS.map((preset) => {
+                const isActive =
+                  canonical === preset.style &&
+                  color.toLowerCase() === preset.color.toLowerCase() &&
+                  color2.toLowerCase() === preset.color2.toLowerCase();
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => onApplyPreset(preset)}
+                    className={
+                      isActive
+                        ? 'rounded-md border border-amber-500/60 bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-200'
+                        : 'rounded-md border border-zinc-800 bg-zinc-900/90 px-2 py-0.5 text-[10px] text-zinc-300 hover:border-zinc-600 hover:text-zinc-100'
+                    }
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
           <div className="grid grid-cols-2 gap-2.5">
             <div className="space-y-1">
@@ -208,6 +263,96 @@ const MiniChamsStudioPicker: React.FC<ChamsPickerProps> = ({
               );
             })}
           </div>
+
+          {/* Independent Shader Tuning Sliders (separate from Player Chams!) */}
+          <div className="grid grid-cols-2 gap-x-3 gap-y-2.5 pt-2 border-t border-zinc-800/70 text-[11px]">
+            <div>
+              <div className="mb-1 flex justify-between text-zinc-400">
+                <span>Animation Speed</span>
+                <span className="font-mono text-zinc-200">{animSpeed.toFixed(2)}×</span>
+              </div>
+              <input
+                type="range"
+                min={0.1}
+                max={3.0}
+                step={0.05}
+                aria-label={`${ariaPrefix} animation speed`}
+                value={animSpeed}
+                onChange={(e) => onChangeAnimSpeed(Number(e.target.value))}
+                className="w-full accent-amber-500"
+              />
+            </div>
+
+            <div>
+              <div className="mb-1 flex justify-between text-zinc-400">
+                <span>Pattern Scale</span>
+                <span className="font-mono text-zinc-200">{patternScale.toFixed(2)}×</span>
+              </div>
+              <input
+                type="range"
+                min={0.3}
+                max={3.0}
+                step={0.05}
+                aria-label={`${ariaPrefix} pattern scale`}
+                value={patternScale}
+                onChange={(e) => onChangePatternScale(Number(e.target.value))}
+                className="w-full accent-amber-500"
+              />
+            </div>
+
+            <div>
+              <div className="mb-1 flex justify-between text-zinc-400">
+                <span>Color Tint</span>
+                <span className="font-mono text-zinc-200">{Math.round(tintStrength * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1.0}
+                step={0.05}
+                aria-label={`${ariaPrefix} color tint`}
+                value={tintStrength}
+                onChange={(e) => onChangeTintStrength(Number(e.target.value))}
+                className="w-full accent-amber-500"
+              />
+            </div>
+
+            <div>
+              <div className="mb-1 flex justify-between text-zinc-400">
+                <span>Rim Glow</span>
+                <span className="font-mono text-zinc-200">{Math.round(rimGlow * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1.5}
+                step={0.05}
+                aria-label={`${ariaPrefix} rim glow`}
+                value={rimGlow}
+                onChange={(e) => onChangeRimGlow(Number(e.target.value))}
+                className="w-full accent-amber-500"
+              />
+            </div>
+
+            <div className="col-span-2">
+              <div className="mb-1 flex justify-between text-zinc-400">
+                <span>Opacity</span>
+                <span className="font-mono font-semibold text-sky-400">
+                  {Math.round(opacity * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0.2}
+                max={1.0}
+                step={0.05}
+                aria-label={`${ariaPrefix} opacity`}
+                value={opacity}
+                onChange={(e) => onChangeOpacity(Number(e.target.value))}
+                className="w-full accent-amber-500"
+              />
+            </div>
+          </div>
         </div>
       )}
     </div>
@@ -293,6 +438,39 @@ export const WeaponChamsSection: React.FC<WeaponViewmodelControlsProps> = ({
     onChangeColor2={(weaponChamsColor2) =>
       onChangeViewerSettings({ weaponChamsColor2 })
     }
+    animSpeed={viewerSettings.weaponChamsAnimSpeed}
+    onChangeAnimSpeed={(weaponChamsAnimSpeed) =>
+      onChangeViewerSettings({ weaponChamsAnimSpeed })
+    }
+    patternScale={viewerSettings.weaponChamsPatternScale}
+    onChangePatternScale={(weaponChamsPatternScale) =>
+      onChangeViewerSettings({ weaponChamsPatternScale })
+    }
+    tintStrength={viewerSettings.weaponChamsTintStrength}
+    onChangeTintStrength={(weaponChamsTintStrength) =>
+      onChangeViewerSettings({ weaponChamsTintStrength })
+    }
+    rimGlow={viewerSettings.weaponChamsRimGlow}
+    onChangeRimGlow={(weaponChamsRimGlow) =>
+      onChangeViewerSettings({ weaponChamsRimGlow })
+    }
+    opacity={viewerSettings.weaponChamsOpacity}
+    onChangeOpacity={(weaponChamsOpacity) =>
+      onChangeViewerSettings({ weaponChamsOpacity })
+    }
+    onApplyPreset={(p) =>
+      onChangeViewerSettings({
+        weaponChamsEnabled: true,
+        weaponChamsStyle: p.style,
+        weaponChamsColor: p.color,
+        weaponChamsColor2: p.color2,
+        weaponChamsAnimSpeed: p.animSpeed,
+        weaponChamsPatternScale: p.patternScale,
+        weaponChamsTintStrength: p.tintStrength,
+        weaponChamsRimGlow: p.rimGlow,
+        weaponChamsOpacity: p.opacity,
+      })
+    }
     extraControls={
       <div className="flex flex-wrap gap-3 text-[11px] text-zinc-300">
         <label className="flex items-center gap-1.5 cursor-pointer">
@@ -348,6 +526,39 @@ export const RocketChamsSection: React.FC<WeaponViewmodelControlsProps> = ({
     color2={viewerSettings.rocketChamsColor2}
     onChangeColor2={(rocketChamsColor2) =>
       onChangeViewerSettings({ rocketChamsColor2 })
+    }
+    animSpeed={viewerSettings.rocketChamsAnimSpeed}
+    onChangeAnimSpeed={(rocketChamsAnimSpeed) =>
+      onChangeViewerSettings({ rocketChamsAnimSpeed })
+    }
+    patternScale={viewerSettings.rocketChamsPatternScale}
+    onChangePatternScale={(rocketChamsPatternScale) =>
+      onChangeViewerSettings({ rocketChamsPatternScale })
+    }
+    tintStrength={viewerSettings.rocketChamsTintStrength}
+    onChangeTintStrength={(rocketChamsTintStrength) =>
+      onChangeViewerSettings({ rocketChamsTintStrength })
+    }
+    rimGlow={viewerSettings.rocketChamsRimGlow}
+    onChangeRimGlow={(rocketChamsRimGlow) =>
+      onChangeViewerSettings({ rocketChamsRimGlow })
+    }
+    opacity={viewerSettings.rocketChamsOpacity}
+    onChangeOpacity={(rocketChamsOpacity) =>
+      onChangeViewerSettings({ rocketChamsOpacity })
+    }
+    onApplyPreset={(p) =>
+      onChangeViewerSettings({
+        rocketChamsEnabled: true,
+        rocketChamsStyle: p.style,
+        rocketChamsColor: p.color,
+        rocketChamsColor2: p.color2,
+        rocketChamsAnimSpeed: p.animSpeed,
+        rocketChamsPatternScale: p.patternScale,
+        rocketChamsTintStrength: p.tintStrength,
+        rocketChamsRimGlow: p.rimGlow,
+        rocketChamsOpacity: p.opacity,
+      })
     }
   />
 );

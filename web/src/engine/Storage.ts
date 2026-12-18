@@ -99,6 +99,36 @@ export function loadSavedViewerSettings(): Partial<ViewerSettings> {
     if (typeof parsed.rocketChamsColor2 === 'string' && /^#[0-9a-fA-F]{6}$/.test(parsed.rocketChamsColor2)) {
       out.rocketChamsColor2 = parsed.rocketChamsColor2;
     }
+    if (typeof parsed.weaponChamsAnimSpeed === 'number') {
+      out.weaponChamsAnimSpeed = Math.max(0.1, Math.min(3.0, parsed.weaponChamsAnimSpeed));
+    }
+    if (typeof parsed.weaponChamsPatternScale === 'number') {
+      out.weaponChamsPatternScale = Math.max(0.3, Math.min(3.0, parsed.weaponChamsPatternScale));
+    }
+    if (typeof parsed.weaponChamsTintStrength === 'number') {
+      out.weaponChamsTintStrength = Math.max(0, Math.min(1.0, parsed.weaponChamsTintStrength));
+    }
+    if (typeof parsed.weaponChamsRimGlow === 'number') {
+      out.weaponChamsRimGlow = Math.max(0, Math.min(1.5, parsed.weaponChamsRimGlow));
+    }
+    if (typeof parsed.weaponChamsOpacity === 'number') {
+      out.weaponChamsOpacity = Math.max(0.2, Math.min(1.0, parsed.weaponChamsOpacity));
+    }
+    if (typeof parsed.rocketChamsAnimSpeed === 'number') {
+      out.rocketChamsAnimSpeed = Math.max(0.1, Math.min(3.0, parsed.rocketChamsAnimSpeed));
+    }
+    if (typeof parsed.rocketChamsPatternScale === 'number') {
+      out.rocketChamsPatternScale = Math.max(0.3, Math.min(3.0, parsed.rocketChamsPatternScale));
+    }
+    if (typeof parsed.rocketChamsTintStrength === 'number') {
+      out.rocketChamsTintStrength = Math.max(0, Math.min(1.0, parsed.rocketChamsTintStrength));
+    }
+    if (typeof parsed.rocketChamsRimGlow === 'number') {
+      out.rocketChamsRimGlow = Math.max(0, Math.min(1.5, parsed.rocketChamsRimGlow));
+    }
+    if (typeof parsed.rocketChamsOpacity === 'number') {
+      out.rocketChamsOpacity = Math.max(0.2, Math.min(1.0, parsed.rocketChamsOpacity));
+    }
     if (typeof parsed.showTriggers === 'boolean') out.showTriggers = parsed.showTriggers;
     if (typeof parsed.showPlayerclips === 'boolean') out.showPlayerclips = parsed.showPlayerclips;
     if (typeof parsed.showCheckpoints === 'boolean') out.showCheckpoints = parsed.showCheckpoints;
