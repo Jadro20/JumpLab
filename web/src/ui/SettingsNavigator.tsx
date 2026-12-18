@@ -33,7 +33,7 @@ const pages = {
   trails: ['Trails', 'Movement', 'Player trail color, width, opacity and X-ray', 'ribbon lines speed time gap boost visibility distance thickness rolling'],
   tracers: ['Trails', 'Shots', 'Tracers, aim lines and impact marks', 'width opacity lead only explosion mark size rings dot xray rocket flight paths linger'],
   timeline: ['Trails', 'Timeline', 'Race highlights and gain/loss heatmap', 'comparison time difference delta heat map markers overtakes close battles sync jumps speed peaks photo finish'],
-  lighting: ['World', 'Lighting', 'Exposure, dynamic lights, fullbright and skybox', 'shadows brightness ambient lift enhanced aces filmic haze atmosphere map preset bright'],
+  lighting: ['World', 'Lighting', 'Exposure, dynamic lights, fullbright, bloom, depth of field and skybox', 'shadows brightness ambient lift enhanced aces filmic haze atmosphere map preset bright bloom glow dof depth of field bokeh autofocus focus aperture post processing render engine 2 motion blur shutter'],
   map: ['World', 'Overlays', 'Triggers, playerclips and checkpoints', 'map wireframes teleport collision brushes clips'],
   speedo: ['JumpHUD', 'Speed & height', 'Speedo, Heighto, presets and shot cadence', 'velocity hud drag layout offset size color bar metric peak position speedometer background horizontal vertical'],
   keys: ['JumpHUD', 'Input keys', 'Keycaps, position and input display', 'wasd mouse keys color layout drag size opacity keyboard sticky charge duck crouch space jump m1 m2'],

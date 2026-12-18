@@ -15,6 +15,8 @@ export type ExportCodec = 'vp9' | 'av1';
 export type ExportQualityTier = 'standard' | 'high' | 'ultra';
 export type ExportRangeMode = 'loop' | 'full' | 'custom';
 export type ExportRenderScale = 1 | 1.5;
+export type MotionBlurSamples = 1 | 4 | 8 | 16;
+export type MotionBlurShutterAngle = 90 | 180 | 270 | 360;
 
 export interface StudioExportOptions {
   resolution: ExportResolutionPreset;
@@ -35,6 +37,10 @@ export interface StudioExportOptions {
   includeLeadIn: boolean;
   /** Composite subtle SyncView corner badge onto exported frames */
   includeWatermark?: boolean;
+  /** Render Engine 2.0: offline shutter-angle motion blur subframes (1 = disabled, 4/8/16 = enabled) */
+  motionBlurSamples?: MotionBlurSamples;
+  /** Render Engine 2.0: shutter angle in degrees (90/180/270/360, default 180°) */
+  motionBlurShutterAngle?: MotionBlurShutterAngle;
 }
 
 export interface StudioExportProgress {
@@ -130,7 +136,7 @@ export function checkWebCodecsSupport(): { video: boolean; audio: boolean } {
   };
 }
 
-async function pickSupportedVideoConfig(
+export async function pickSupportedVideoConfig(
   codec: ExportCodec,
   width: number,
   height: number,
@@ -190,7 +196,7 @@ async function pickSupportedVideoConfig(
   return null;
 }
 
-function copyBufferSource(src: AllowSharedBufferSource): Uint8Array {
+export function copyBufferSource(src: AllowSharedBufferSource): Uint8Array {
   if (ArrayBuffer.isView(src)) {
     const out = new Uint8Array(src.byteLength);
     out.set(new Uint8Array(src.buffer, src.byteOffset, src.byteLength));
@@ -201,7 +207,7 @@ function copyBufferSource(src: AllowSharedBufferSource): Uint8Array {
   return out;
 }
 
-function formatColorSpaceLabel(meta: WebmColorMetadata): string {
+export function formatColorSpaceLabel(meta: WebmColorMetadata): string {
   const mat =
     meta.matrixCoefficients === 1
       ? 'BT.709'
@@ -214,7 +220,7 @@ function formatColorSpaceLabel(meta: WebmColorMetadata): string {
   return `${mat} (${rng})`;
 }
 
-async function encodeAudioBufferToOpus(
+export async function encodeAudioBufferToOpus(
   audioBuf: AudioBuffer,
   signal?: AbortSignal,
 ): Promise<{
@@ -456,6 +462,8 @@ export async function runStudioExport(
     }
 
     const dtFrame = 1 / fps;
+    const mbSamples = options.motionBlurSamples ?? 1;
+    const mbShutter = options.motionBlurShutterAngle ?? 180;
     let lastUiYield = performance.now();
 
     for (let f = 0; f < totalFrames; f++) {
@@ -465,8 +473,18 @@ export async function runStudioExport(
       if (encodeError) throw encodeError;
 
       const outTimeSec = f * dtFrame;
-      // Frame 0 renders exactly at startTick; subsequent frames advance by dtFrame
-      engine.stepOfflineFrame(f === 0 ? 0 : dtFrame, outTimeSec, options.includeAudio ? outTimeSec : null);
+      // Frame 0 renders exactly at startTick; subsequent frames advance by dtFrame (with optional HLAE-style shutter blur)
+      if (mbSamples > 1 && f > 0) {
+        engine.stepOfflineFrameWithMotionBlur(
+          dtFrame,
+          outTimeSec,
+          options.includeAudio ? outTimeSec : null,
+          mbSamples,
+          mbShutter,
+        );
+      } else {
+        engine.stepOfflineFrame(f === 0 ? 0 : dtFrame, outTimeSec, options.includeAudio ? outTimeSec : null);
+      }
 
       let frameSource: CanvasImageSource = canvas;
       if (downsampleCanvas && downsampleCtx) {
@@ -513,7 +531,7 @@ export async function runStudioExport(
           percent: pct,
           elapsedSec,
           etaSec,
-          detail: `Rendering ${width}×${height} @ ${fps} FPS (${fpsRate.toFixed(1)} render fps)`,
+          detail: `Rendering ${width}×${height} @ ${fps} FPS${mbSamples > 1 ? ` · ${mbSamples}× MB` : ''} (${fpsRate.toFixed(1)} render fps)`,
         });
         await new Promise((r) => setTimeout(r, 0));
       }

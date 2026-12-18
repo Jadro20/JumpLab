@@ -61,7 +61,9 @@ import {
 import { DEFAULT_AUDIO, DEFAULT_MASTER_VOLUME } from './engine/ReplayAudio';
 import { DEFAULT_JUMP_HUD_CONFIG, getHudAnchorStyle } from './engine/JumpHudConfig';
 import { DEFAULT_DRONE_V4 } from './engine/DroneRace';
+import { DEFAULT_POST_PROCESS_CONFIG } from './render/PostProcessPipeline';
 import { AudioSettings } from './ui/AudioSettings';
+import { MovieSequencerPanel } from './ui/MovieSequencerPanel';
 import { SettingsModal } from './ui/SettingsModal';
 import { ShortcutsModal } from './ui/ShortcutsModal';
 import { TransportDeck } from './ui/TransportDeck';
@@ -89,6 +91,13 @@ export const DEFAULT_VIEWER_SETTINGS: ViewerSettings = {
   atmosphericFog: false,
   lightingExposure: 1.0,
   lightingAmbientLift: 0.08,
+  bloomEnabled: DEFAULT_POST_PROCESS_CONFIG.bloomEnabled,
+  bloomIntensity: DEFAULT_POST_PROCESS_CONFIG.bloomIntensity,
+  bloomThreshold: DEFAULT_POST_PROCESS_CONFIG.bloomThreshold,
+  dofEnabled: DEFAULT_POST_PROCESS_CONFIG.dofEnabled,
+  dofFocusDistance: DEFAULT_POST_PROCESS_CONFIG.dofFocusDistance,
+  dofAperture: DEFAULT_POST_PROCESS_CONFIG.dofAperture,
+  dofAutoFocus: DEFAULT_POST_PROCESS_CONFIG.dofAutoFocus,
   soundMuted: false,
   soundVolume: DEFAULT_MASTER_VOLUME,
   audioMix: DEFAULT_AUDIO,
@@ -221,6 +230,7 @@ export const App: React.FC = () => {
   const [stratStartTick, setStratStartTick] = useState<number | null>(null);
   const [stratSplits, setStratSplits] = useState<StratSplitEntry[] | null>(null);
   const [audioMixerOpen, setAudioMixerOpen] = useState(false);
+  const [sequencerOpen, setSequencerOpen] = useState(false);
   const [recapOpen, setRecapOpen] = useState(false);
   const [bookmarksOpen, setBookmarksOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
@@ -295,6 +305,7 @@ export const App: React.FC = () => {
     if (loaderOpen || recapOpen || bookmarksOpen || exportOpen || shortcutsOpen) {
       setAudioMixerOpen(false);
       setSettingsOpen(false);
+      setSequencerOpen(false);
     }
   }, [loaderOpen, recapOpen, bookmarksOpen, exportOpen, shortcutsOpen]);
 
@@ -311,11 +322,13 @@ export const App: React.FC = () => {
 
   function toggleAudioMixer() {
     setSettingsOpen(false);
+    setSequencerOpen(false);
     setAudioMixerOpen(open => !open);
   }
 
   function showSettings(page: SettingsPage) {
     setAudioMixerOpen(false);
+    setSequencerOpen(false);
     setSettingsRequest({focusSearch: false});
     setSettingsPage(page);
     setSettingsOpen(true);
@@ -1845,6 +1858,17 @@ export const App: React.FC = () => {
 
           </div>
         </main>
+        {sequencerOpen && hasRuns && (
+          <MovieSequencerPanel
+            open={sequencerOpen}
+            onClose={() => setSequencerOpen(false)}
+            engine={rendererRef.current}
+            hud={hud}
+            analytics={analytics}
+            slotMetas={slotMetas}
+            onToast={setToastInfo}
+          />
+        )}
         {audioMixerOpen && (
           <div className="stage-dock" data-side="right">
             <div
@@ -1902,6 +1926,12 @@ export const App: React.FC = () => {
           slotMetas={slotMetas}
           syncLabOpen={syncLabOpen}
           onToggleSyncLab={handleToggleSyncLab}
+          sequencerOpen={sequencerOpen}
+          onToggleSequencer={() => {
+            setSettingsOpen(false);
+            setAudioMixerOpen(false);
+            setSequencerOpen((prev) => !prev);
+          }}
           selectedSyncSlot={selectedSyncSlot}
           lockedSyncSlots={lockedSyncSlots}
           syncAnchorOffsets={syncAnchorOffsets}

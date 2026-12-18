@@ -2047,6 +2047,184 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Render Engine 2.0 Post-Processing (Selective Bloom & Cinematic Depth of Field) */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+          <span className="font-semibold uppercase tracking-wider text-zinc-400">
+            Render Engine 2.0 Post-FX
+          </span>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() =>
+                onChangeViewerSettings({
+                  bloomEnabled: true,
+                  bloomIntensity: 0.55,
+                  bloomThreshold: 0.78,
+                  dofEnabled: true,
+                  dofAperture: 0.65,
+                  dofAutoFocus: true,
+                })
+              }
+              className="rounded border border-amber-500/50 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300 hover:bg-amber-500/25"
+            >
+              Cinematic FX
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onChangeViewerSettings({
+                  bloomEnabled: false,
+                  dofEnabled: false,
+                })
+              }
+              className="rounded border border-zinc-700 bg-zinc-800 px-2 py-0.5 text-[10px] font-medium text-zinc-200 hover:bg-zinc-700"
+            >
+              Clean (Off)
+            </button>
+          </div>
+        </div>
+
+        <div className="space-y-3 rounded-lg border border-zinc-800/80 bg-zinc-900/40 p-3">
+          <div className="grid grid-cols-1 gap-2.5">
+            <label className="flex items-start gap-2 cursor-pointer text-zinc-200">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={viewerSettings.bloomEnabled}
+                onChange={(e) =>
+                  onChangeViewerSettings({ bloomEnabled: e.target.checked })
+                }
+              />
+              <span>
+                <span className="font-medium text-amber-200">Selective Bloom</span>
+                <span className="block text-[10px] text-zinc-400">
+                  Makes rocket blasts, trails &amp; Neon/Energy/Galaxy chams glow without washing out TF2 lighting (0 overhead when off)
+                </span>
+              </span>
+            </label>
+
+            {viewerSettings.bloomEnabled && (
+              <div className="grid grid-cols-2 gap-4 pl-5">
+                <div>
+                  <div className="mb-1 flex justify-between text-zinc-400">
+                    <span>Bloom Intensity</span>
+                    <span className="font-mono font-semibold text-amber-300">
+                      {viewerSettings.bloomIntensity.toFixed(2)}×
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={2.0}
+                    step={0.05}
+                    aria-label="Bloom intensity"
+                    value={viewerSettings.bloomIntensity}
+                    onChange={(e) =>
+                      onChangeViewerSettings({ bloomIntensity: Number(e.target.value) })
+                    }
+                    className="w-full"
+                  />
+                </div>
+                <div>
+                  <div className="mb-1 flex justify-between text-zinc-400">
+                    <span>Bloom Threshold</span>
+                    <span className="font-mono font-semibold text-sky-300">
+                      {viewerSettings.bloomThreshold.toFixed(2)}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.3}
+                    max={1.4}
+                    step={0.02}
+                    aria-label="Bloom threshold"
+                    value={viewerSettings.bloomThreshold}
+                    onChange={(e) =>
+                      onChangeViewerSettings({ bloomThreshold: Number(e.target.value) })
+                    }
+                    className="w-full"
+                  />
+                </div>
+              </div>
+            )}
+
+            <label className="flex items-start gap-2 cursor-pointer text-zinc-200 pt-1">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={viewerSettings.dofEnabled}
+                onChange={(e) =>
+                  onChangeViewerSettings({ dofEnabled: e.target.checked })
+                }
+              />
+              <span>
+                <span className="font-medium text-amber-200">Cinematic Depth of Field</span>
+                <span className="block text-[10px] text-zinc-400">
+                  Optical bokeh blur backed by WebGL2 depth buffer (offline Motion Blur is in Export Video)
+                </span>
+              </span>
+            </label>
+
+            {viewerSettings.dofEnabled && (
+              <div className="space-y-2.5 pl-5">
+                <label className="flex items-center gap-2 cursor-pointer text-zinc-300 text-[11px]">
+                  <input
+                    type="checkbox"
+                    checked={viewerSettings.dofAutoFocus}
+                    onChange={(e) =>
+                      onChangeViewerSettings({ dofAutoFocus: e.target.checked })
+                    }
+                  />
+                  Auto-focus on target runner
+                </label>
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <div className="mb-1 flex justify-between text-zinc-400">
+                      <span>Focus Distance</span>
+                      <span className="font-mono font-semibold text-amber-300">
+                        {Math.round(viewerSettings.dofFocusDistance)}u
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={50}
+                      max={2500}
+                      step={10}
+                      disabled={viewerSettings.dofAutoFocus}
+                      aria-label="DoF focus distance"
+                      value={viewerSettings.dofFocusDistance}
+                      onChange={(e) =>
+                        onChangeViewerSettings({ dofFocusDistance: Number(e.target.value) })
+                      }
+                      className="w-full disabled:opacity-40"
+                    />
+                  </div>
+                  <div>
+                    <div className="mb-1 flex justify-between text-zinc-400">
+                      <span>Aperture Blur</span>
+                      <span className="font-mono font-semibold text-sky-300">
+                        {viewerSettings.dofAperture.toFixed(2)}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={2.0}
+                      step={0.05}
+                      aria-label="DoF aperture"
+                      value={viewerSettings.dofAperture}
+                      onChange={(e) =>
+                        onChangeViewerSettings({ dofAperture: Number(e.target.value) })
+                      }
+                      className="w-full"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
       </section>}
 
       {page === 'map' && <section>
