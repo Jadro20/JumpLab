@@ -1,5 +1,16 @@
 import { DualPovRenderer } from '../modes/DualPovRenderer';
-import { drawSyncViewWatermark } from './ExportWatermark';
+import {
+  DEFAULT_EXPORT_BURN_IN,
+  drawExportHudBurnIn,
+  ExportBurnInOptions,
+  hasAnyBurnIn,
+} from './ExportHudBurnIn';
+import {
+  colorSpaceToMp4Metadata,
+  Mp4AudioConfig,
+  Mp4EncodedSample,
+  muxMp4,
+} from './Mp4Muxer';
 import {
   buildOpusHead,
   colorSpaceToWebmMetadata,
@@ -11,7 +22,7 @@ import {
 
 export type ExportResolutionPreset = 'viewport' | '720p' | '1080p' | '1440p' | '4k';
 export type ExportFps = 30 | 60 | 120;
-export type ExportCodec = 'vp9' | 'av1';
+export type ExportCodec = 'vp9' | 'av1' | 'h264-mp4';
 export type ExportQualityTier = 'standard' | 'high' | 'ultra';
 export type ExportRangeMode = 'loop' | 'full' | 'custom';
 export type ExportRenderScale = 1 | 1.5;
@@ -35,6 +46,8 @@ export interface StudioExportOptions {
   includeLeadIn: boolean;
   /** Composite subtle SyncView corner badge onto exported frames */
   includeWatermark?: boolean;
+  /** Optional per-overlay HUD burn-in settings */
+  burnIn?: Partial<ExportBurnInOptions>;
 }
 
 export interface StudioExportProgress {
@@ -54,9 +67,19 @@ export interface StudioExportResult {
   height: number;
   fps: number;
   codecLabel: string;
+  container: 'webm' | 'mp4';
   colorSpaceLabel: string;
   hasAudio: boolean;
   renderDurationSec: number;
+  note?: string;
+}
+
+export interface ThumbnailCaptureResult {
+  filename: string;
+  sizeBytes: number;
+  width: number;
+  height: number;
+  withBurnIn: boolean;
 }
 
 export interface ResolutionSpec {
@@ -130,6 +153,33 @@ export function checkWebCodecsSupport(): { video: boolean; audio: boolean } {
   };
 }
 
+export async function checkH264WebCodecsSupport(
+  width = 1920,
+  height = 1080,
+  fps = 60,
+): Promise<boolean> {
+  if (typeof VideoEncoder === 'undefined' || typeof VideoEncoder.isConfigSupported !== 'function') {
+    return false;
+  }
+  const h264Candidates = ['avc1.640033', 'avc1.640032', 'avc1.64002a', 'avc1.4d0032', 'avc1.4d002a', 'avc1.42002a'];
+  for (const codecStr of h264Candidates) {
+    try {
+      const res = await VideoEncoder.isConfigSupported({
+        codec: codecStr,
+        width,
+        height,
+        bitrate: 20_000_000,
+        framerate: fps,
+        avc: { format: 'avc' },
+      });
+      if (res.supported) return true;
+    } catch {
+      // Try next profile
+    }
+  }
+  return false;
+}
+
 async function pickSupportedVideoConfig(
   codec: ExportCodec,
   width: number,
@@ -138,29 +188,47 @@ async function pickSupportedVideoConfig(
   bitrateBps: number,
 ): Promise<{
   config: VideoEncoderConfig;
+  container: 'webm' | 'mp4';
   webmCodecId: 'V_VP9' | 'V_AV1';
   codecLabel: string;
+  fellBackFromMp4: boolean;
 } | null> {
   const candidates: Array<{
     codecStr: string;
+    container: 'webm' | 'mp4';
     webmCodecId: 'V_VP9' | 'V_AV1';
     label: string;
     hw: HardwareAcceleration;
+    avcFormat?: 'avc';
+    fellBack?: boolean;
   }> =
-    codec === 'av1'
+    codec === 'h264-mp4'
       ? [
-          { codecStr: 'av01.0.12M.08', webmCodecId: 'V_AV1', label: 'AV1 Main', hw: 'no-preference' },
-          { codecStr: 'av01.0.12M.08', webmCodecId: 'V_AV1', label: 'AV1 Main (SW)', hw: 'prefer-software' },
-          { codecStr: 'av01.0.09M.08', webmCodecId: 'V_AV1', label: 'AV1 L4.1', hw: 'prefer-software' },
+          { codecStr: 'avc1.640033', container: 'mp4', webmCodecId: 'V_VP9', label: 'H.264 High L5.1', hw: 'prefer-hardware', avcFormat: 'avc' },
+          { codecStr: 'avc1.640033', container: 'mp4', webmCodecId: 'V_VP9', label: 'H.264 High L5.1', hw: 'no-preference', avcFormat: 'avc' },
+          { codecStr: 'avc1.640032', container: 'mp4', webmCodecId: 'V_VP9', label: 'H.264 High L5.0', hw: 'no-preference', avcFormat: 'avc' },
+          { codecStr: 'avc1.64002a', container: 'mp4', webmCodecId: 'V_VP9', label: 'H.264 High L4.2', hw: 'no-preference', avcFormat: 'avc' },
+          { codecStr: 'avc1.4d0032', container: 'mp4', webmCodecId: 'V_VP9', label: 'H.264 Main L5.0', hw: 'prefer-software', avcFormat: 'avc' },
+          { codecStr: 'avc1.4d002a', container: 'mp4', webmCodecId: 'V_VP9', label: 'H.264 Main L4.2', hw: 'prefer-software', avcFormat: 'avc' },
+          { codecStr: 'avc1.42002a', container: 'mp4', webmCodecId: 'V_VP9', label: 'H.264 Baseline', hw: 'prefer-software', avcFormat: 'avc' },
+          // Automatic WebM fallback if H.264 encoder is unavailable
+          { codecStr: 'vp09.00.51.08', container: 'webm', webmCodecId: 'V_VP9', label: 'VP9 (MP4 fallback)', hw: 'prefer-software', fellBack: true },
+          { codecStr: 'vp09.00.51.08', container: 'webm', webmCodecId: 'V_VP9', label: 'VP9 (MP4 fallback)', hw: 'no-preference', fellBack: true },
+        ]
+      : codec === 'av1'
+      ? [
+          { codecStr: 'av01.0.12M.08', container: 'webm', webmCodecId: 'V_AV1', label: 'AV1 Main', hw: 'no-preference' },
+          { codecStr: 'av01.0.12M.08', container: 'webm', webmCodecId: 'V_AV1', label: 'AV1 Main (SW)', hw: 'prefer-software' },
+          { codecStr: 'av01.0.09M.08', container: 'webm', webmCodecId: 'V_AV1', label: 'AV1 L4.1', hw: 'prefer-software' },
           // Fallback to VP9 if AV1 unavailable
-          { codecStr: 'vp09.00.51.08', webmCodecId: 'V_VP9', label: 'VP9 Profile 0', hw: 'prefer-software' },
+          { codecStr: 'vp09.00.51.08', container: 'webm', webmCodecId: 'V_VP9', label: 'VP9 Profile 0', hw: 'prefer-software' },
         ]
       : [
           // Software libvpx VP9 gives exact BT.709 color fidelity & clean VBR at 1440p/4K across all GPUs
-          { codecStr: 'vp09.00.51.08', webmCodecId: 'V_VP9', label: 'VP9 Profile 0', hw: 'prefer-software' },
-          { codecStr: 'vp09.00.51.08', webmCodecId: 'V_VP9', label: 'VP9 Profile 0', hw: 'no-preference' },
-          { codecStr: 'vp09.00.50.08', webmCodecId: 'V_VP9', label: 'VP9 L5.0', hw: 'prefer-software' },
-          { codecStr: 'vp09.00.41.08', webmCodecId: 'V_VP9', label: 'VP9 L4.1', hw: 'prefer-software' },
+          { codecStr: 'vp09.00.51.08', container: 'webm', webmCodecId: 'V_VP9', label: 'VP9 Profile 0', hw: 'prefer-software' },
+          { codecStr: 'vp09.00.51.08', container: 'webm', webmCodecId: 'V_VP9', label: 'VP9 Profile 0', hw: 'no-preference' },
+          { codecStr: 'vp09.00.50.08', container: 'webm', webmCodecId: 'V_VP9', label: 'VP9 L5.0', hw: 'prefer-software' },
+          { codecStr: 'vp09.00.41.08', container: 'webm', webmCodecId: 'V_VP9', label: 'VP9 L4.1', hw: 'prefer-software' },
         ];
 
   for (const c of candidates) {
@@ -173,14 +241,17 @@ async function pickSupportedVideoConfig(
       framerate: fps,
       hardwareAcceleration: c.hw,
       latencyMode: 'quality',
+      ...(c.avcFormat ? { avc: { format: c.avcFormat } } : {}),
     };
     try {
       const support = await VideoEncoder.isConfigSupported(cfg);
       if (support.supported && support.config) {
         return {
           config: support.config,
+          container: c.container,
           webmCodecId: c.webmCodecId,
           codecLabel: c.label,
+          fellBackFromMp4: Boolean(c.fellBack),
         };
       }
     } catch {
@@ -311,6 +382,182 @@ async function encodeAudioBufferToOpus(
   };
 }
 
+async function encodeAudioBufferToAac(
+  audioBuf: AudioBuffer,
+  signal?: AbortSignal,
+): Promise<{
+  samples: Mp4EncodedSample[];
+  audioSpecificConfig?: Uint8Array;
+  sampleRate: number;
+  channels: number;
+} | null> {
+  if (typeof AudioEncoder === 'undefined' || typeof AudioData === 'undefined') {
+    return null;
+  }
+
+  const sampleRate = audioBuf.sampleRate;
+  const channels = Math.min(2, audioBuf.numberOfChannels);
+  const cfg: AudioEncoderConfig = {
+    codec: 'mp4a.40.2',
+    sampleRate,
+    numberOfChannels: channels,
+    bitrate: 192_000,
+  };
+
+  const support = await AudioEncoder.isConfigSupported(cfg).catch(() => ({ supported: false }));
+  if (!support.supported) return null;
+
+  const samples: Mp4EncodedSample[] = [];
+  let audioSpecificConfig: Uint8Array | undefined;
+  let encodeError: Error | null = null;
+
+  const encoder = new AudioEncoder({
+    output(chunk, meta) {
+      const bytes = new Uint8Array(chunk.byteLength);
+      chunk.copyTo(bytes);
+      samples.push({
+        timestampUs: Math.max(0, chunk.timestamp),
+        durationUs: chunk.duration ?? Math.round((1024 / sampleRate) * 1_000_000),
+        isKey: true,
+        data: bytes,
+      });
+      if (!audioSpecificConfig && meta?.decoderConfig?.description) {
+        audioSpecificConfig = copyBufferSource(meta.decoderConfig.description);
+      }
+    },
+    error(err) {
+      encodeError = err instanceof Error ? err : new Error(String(err));
+    },
+  });
+
+  try {
+    encoder.configure(cfg);
+    const frameSize = 1024;
+    const totalSamples = audioBuf.length;
+    const ch0 = audioBuf.getChannelData(0);
+    const ch1 = channels > 1 ? audioBuf.getChannelData(1) : ch0;
+
+    for (let offset = 0; offset < totalSamples; offset += frameSize) {
+      if (signal?.aborted) return null;
+      if (encodeError) throw encodeError;
+
+      const count = Math.min(frameSize, totalSamples - offset);
+      const planar = new Float32Array(count * channels);
+      planar.set(ch0.subarray(offset, offset + count), 0);
+      if (channels > 1) {
+        planar.set(ch1.subarray(offset, offset + count), count);
+      }
+
+      const audioData = new AudioData({
+        format: 'f32-planar',
+        sampleRate,
+        numberOfFrames: count,
+        numberOfChannels: channels,
+        timestamp: Math.round((offset / sampleRate) * 1_000_000),
+        data: planar,
+      });
+      try {
+        encoder.encode(audioData);
+      } finally {
+        audioData.close();
+      }
+      if (encoder.encodeQueueSize > 16) {
+        await new Promise((r) => setTimeout(r, 0));
+      }
+    }
+
+    await encoder.flush();
+  } finally {
+    if (encoder.state !== 'closed') encoder.close();
+  }
+  if (encodeError) throw encodeError;
+
+  return { samples, audioSpecificConfig, sampleRate, channels };
+}
+
+function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+/**
+ * Deterministic one-click 4K (3840×2160) PNG thumbnail capture using offline
+ * frame stepping with optional JumpHUD / nametags / standings / watermark burn-in.
+ */
+export async function capturePngThumbnail(
+  engine: DualPovRenderer,
+  options: {
+    width?: number;
+    height?: number;
+    burnIn?: Partial<ExportBurnInOptions>;
+  } = {},
+): Promise<ThumbnailCaptureResult> {
+  const width = options.width ?? 3840;
+  const height = options.height ?? 2160;
+  const burnIn: ExportBurnInOptions = {
+    ...DEFAULT_EXPORT_BURN_IN,
+    ...(options.burnIn ?? {}),
+  };
+  const useBurnIn = hasAnyBurnIn(burnIn);
+
+  const canvas = engine.getCanvas();
+  const prevTick = engine.clock.relativeTick;
+  const prevPlaying = engine.clock.playing;
+
+  let outCanvas: HTMLCanvasElement | null = null;
+  try {
+    engine.clock.playing = false;
+    engine.beginOfflineRender(width, height, 1, false);
+    engine.stepOfflineFrame(0, 0, null);
+
+    outCanvas = document.createElement('canvas');
+    outCanvas.width = width;
+    outCanvas.height = height;
+    const ctx = outCanvas.getContext('2d', { alpha: false, colorSpace: 'srgb' });
+    if (!ctx) {
+      throw new Error('Cannot create 4K thumbnail canvas.');
+    }
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(canvas, 0, 0, width, height);
+
+    if (useBurnIn) {
+      const frameData = engine.getBurnInFrameData(width, height);
+      drawExportHudBurnIn(ctx, width, height, frameData, burnIn);
+    }
+  } finally {
+    engine.clock.seekRelativeTick(prevTick);
+    engine.clock.playing = prevPlaying;
+    engine.endOfflineRender();
+  }
+
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    outCanvas!.toBlob(
+      (b) => (b ? resolve(b) : reject(new Error('Failed to encode 4K PNG thumbnail.'))),
+      'image/png',
+    );
+  });
+
+  const mapSlug = (engine.getLoadedMapName() ?? 'clip').replace(/[^a-zA-Z0-9_-]+/g, '-');
+  const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const filename = `jumplab-${mapSlug}-4k-${ts}.png`;
+  triggerBlobDownload(blob, filename);
+
+  return {
+    filename,
+    sizeBytes: blob.size,
+    width,
+    height,
+    withBurnIn: useBurnIn,
+  };
+}
+
 /**
  * Deterministic frame-by-frame Studio Renderer powered by WebCodecs.
  * Renders exact 1080p / 1440p / 4K frames with zero dropped frames, optional 1.5x SSAA,
@@ -390,20 +637,39 @@ export async function runStudioExport(
   const prevSpeed = clock.speed;
 
   const videoChunks: WebmEncodedChunk[] = [];
+  const mp4VideoSamples: Mp4EncodedSample[] = [];
+  const isMp4 = picked.container === 'mp4';
   let videoCodecPrivate: Uint8Array | undefined;
   let capturedColorSpace: VideoColorSpaceInit | null = null;
   let encodeError: Error | null = null;
 
+  const effectiveBurnIn: ExportBurnInOptions = {
+    ...DEFAULT_EXPORT_BURN_IN,
+    ...(options.burnIn ?? {}),
+    watermark: Boolean(options.burnIn?.watermark ?? options.includeWatermark),
+  };
+  const needsBurnIn = hasAnyBurnIn(effectiveBurnIn);
+
+  const frameDurationUs = Math.round(1_000_000 / fps);
   const videoEncoder = new VideoEncoder({
     output(chunk, meta) {
       const bytes = new Uint8Array(chunk.byteLength);
       chunk.copyTo(bytes);
-      videoChunks.push({
-        track: 1,
-        timestampMs: Math.max(0, Math.round(chunk.timestamp / 1000)),
-        isKey: chunk.type === 'key',
-        data: bytes,
-      });
+      if (isMp4) {
+        mp4VideoSamples.push({
+          timestampUs: Math.max(0, chunk.timestamp),
+          durationUs: chunk.duration ?? frameDurationUs,
+          isKey: chunk.type === 'key',
+          data: bytes,
+        });
+      } else {
+        videoChunks.push({
+          track: 1,
+          timestampMs: Math.max(0, Math.round(chunk.timestamp / 1000)),
+          isKey: chunk.type === 'key',
+          data: bytes,
+        });
+      }
       if (!capturedColorSpace && meta?.decoderConfig?.colorSpace) {
         capturedColorSpace = meta.decoderConfig.colorSpace;
       }
@@ -416,12 +682,11 @@ export async function runStudioExport(
     },
   });
 
-  // Downsample canvas when supersampling (1.5x SSAA) or if GPU clamped canvas dims
+  // Downsample canvas when supersampling (1.5x SSAA), burn-in overlays, or clamped GPU dims
   let downsampleCanvas: HTMLCanvasElement | null = null;
   let downsampleCtx: CanvasRenderingContext2D | null = null;
 
   const renderStartedAt = performance.now();
-  const frameDurationUs = Math.round(1_000_000 / fps);
   const keyFrameInterval = Math.max(fps, Math.round(fps * 2)); // 2-second YouTube GOP
 
   let capturedAudioEvents: ReturnType<ReturnType<DualPovRenderer['getSoundEngine']>['endOfflineCapture']> =
@@ -442,7 +707,7 @@ export async function runStudioExport(
       options.includeAudio,
     );
 
-    if (renderWidth !== width || renderHeight !== height || options.includeWatermark) {
+    if (renderWidth !== width || renderHeight !== height || needsBurnIn) {
       downsampleCanvas = document.createElement('canvas');
       downsampleCanvas.width = width;
       downsampleCanvas.height = height;
@@ -471,8 +736,9 @@ export async function runStudioExport(
       let frameSource: CanvasImageSource = canvas;
       if (downsampleCanvas && downsampleCtx) {
         downsampleCtx.drawImage(canvas, 0, 0, width, height);
-        if (options.includeWatermark) {
-          drawSyncViewWatermark(downsampleCtx, width, height);
+        if (needsBurnIn) {
+          const frameData = engine.getBurnInFrameData(width, height);
+          drawExportHudBurnIn(downsampleCtx, width, height, frameData, effectiveBurnIn);
         }
         frameSource = downsampleCanvas;
       }
@@ -535,7 +801,9 @@ export async function runStudioExport(
 
     await videoEncoder.flush();
     if (encodeError) throw encodeError;
-    if (!videoChunks.length) throw new Error('No video frames were encoded. Try a different codec or lower resolution.');
+    if (isMp4 ? !mp4VideoSamples.length : !videoChunks.length) {
+      throw new Error('No video frames were encoded. Try a different codec or lower resolution.');
+    }
   } finally {
     try {
       if (videoEncoder.state !== 'closed') videoEncoder.close();
@@ -554,9 +822,11 @@ export async function runStudioExport(
     engine.endOfflineRender();
   }
 
-  // Encode offline TF2 audio (48 kHz stereo Opus)
+  // Encode offline TF2 audio (48 kHz stereo AAC for MP4, or Opus for WebM)
   let audioTrackConfig: WebmAudioTrackConfig | null = null;
   let audioChunks: WebmEncodedChunk[] = [];
+  let mp4AudioConfig: Mp4AudioConfig | null = null;
+  let mp4AudioSamples: Mp4EncodedSample[] = [];
   if (options.includeAudio && support.audio) {
     onProgress({
       phase: 'audio',
@@ -565,22 +835,36 @@ export async function runStudioExport(
       percent: 96,
       elapsedSec: (performance.now() - renderStartedAt) / 1000,
       etaSec: 1,
-      detail: 'Mixing & encoding 48 kHz Opus TF2 audio…',
+      detail: isMp4
+        ? 'Mixing & encoding 48 kHz AAC TF2 audio…'
+        : 'Mixing & encoding 48 kHz Opus TF2 audio…',
     });
     try {
       const renderedAudio = await engine
         .getSoundEngine()
         .renderOfflineAudio(capturedAudioEvents, outputDurationSec, 48000);
       if (renderedAudio && !signal?.aborted) {
-        const encoded = await encodeAudioBufferToOpus(renderedAudio, signal);
-        if (encoded && encoded.chunks.length > 0) {
-          audioChunks = encoded.chunks;
-          audioTrackConfig = {
-            codec: 'A_OPUS',
-            sampleRate: 48000,
-            channels: 2,
-            codecPrivate: encoded.codecPrivate,
-          };
+        if (isMp4) {
+          const aac = await encodeAudioBufferToAac(renderedAudio, signal);
+          if (aac && aac.samples.length > 0) {
+            mp4AudioSamples = aac.samples;
+            mp4AudioConfig = {
+              sampleRate: aac.sampleRate,
+              channels: aac.channels,
+              audioSpecificConfig: aac.audioSpecificConfig,
+            };
+          }
+        } else {
+          const encoded = await encodeAudioBufferToOpus(renderedAudio, signal);
+          if (encoded && encoded.chunks.length > 0) {
+            audioChunks = encoded.chunks;
+            audioTrackConfig = {
+              codec: 'A_OPUS',
+              sampleRate: 48000,
+              channels: 2,
+              codecPrivate: encoded.codecPrivate,
+            };
+          }
         }
       }
     } catch {
@@ -599,39 +883,53 @@ export async function runStudioExport(
     percent: 98,
     elapsedSec: (performance.now() - renderStartedAt) / 1000,
     etaSec: 0,
-    detail: 'Muxing WebM container with BT.709 color tags & seek index…',
+    detail: isMp4
+      ? 'Muxing MP4 container (H.264 / fast-start moov / BT.709)…'
+      : 'Muxing WebM container with BT.709 color tags & seek index…',
   });
 
   const colorMeta = colorSpaceToWebmMetadata(capturedColorSpace);
-  const allChunks = audioChunks.length > 0 ? [...videoChunks, ...audioChunks] : videoChunks;
-  const blob = muxWebm(
-    {
-      codec: picked.webmCodecId,
-      width,
-      height,
-      fps,
-      codecPrivate: videoCodecPrivate,
-      color: colorMeta,
-    },
-    audioTrackConfig,
-    allChunks,
-    Math.round(outputDurationSec * 1000),
-  );
+  let blob: Blob;
+  let ext: 'webm' | 'mp4';
+  if (isMp4) {
+    blob = muxMp4(
+      {
+        width,
+        height,
+        fps,
+        avcC: videoCodecPrivate,
+        color: colorSpaceToMp4Metadata(capturedColorSpace),
+      },
+      mp4VideoSamples,
+      mp4AudioConfig,
+      mp4AudioSamples,
+    );
+    ext = 'mp4';
+  } else {
+    const allChunks = audioChunks.length > 0 ? [...videoChunks, ...audioChunks] : videoChunks;
+    blob = muxWebm(
+      {
+        codec: picked.webmCodecId,
+        width,
+        height,
+        fps,
+        codecPrivate: videoCodecPrivate,
+        color: colorMeta,
+      },
+      audioTrackConfig,
+      allChunks,
+      Math.round(outputDurationSec * 1000),
+    );
+    ext = 'webm';
+  }
 
   const mapSlug = (engine.getLoadedMapName() ?? 'clip').replace(/[^a-zA-Z0-9_-]+/g, '-');
   const resTag =
     options.resolution === 'viewport' ? `${width}x${height}` : options.resolution;
   const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-  const filename = `jumplab-${mapSlug}-${resTag}-${fps}fps-${ts}.webm`;
+  const filename = `jumplab-${mapSlug}-${resTag}-${fps}fps-${ts}.${ext}`;
 
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  triggerBlobDownload(blob, filename);
 
   const renderDurationSec = (performance.now() - renderStartedAt) / 1000;
   onProgress({
@@ -644,6 +942,11 @@ export async function runStudioExport(
     detail: `Saved ${filename}`,
   });
 
+  const hasAudio = isMp4 ? mp4AudioConfig !== null : audioTrackConfig !== null;
+  const note = picked.fellBackFromMp4
+    ? 'H.264 MP4 encoder unavailable in this browser — automatically saved as VP9 WebM.'
+    : undefined;
+
   return {
     filename,
     sizeBytes: blob.size,
@@ -651,8 +954,10 @@ export async function runStudioExport(
     height,
     fps,
     codecLabel: picked.codecLabel,
+    container: ext,
     colorSpaceLabel: formatColorSpaceLabel(colorMeta),
-    hasAudio: audioTrackConfig !== null,
+    hasAudio,
     renderDurationSec,
+    note,
   };
 }

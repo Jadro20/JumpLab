@@ -1,3 +1,10 @@
+import {
+  BurnInFrameData,
+  DEFAULT_EXPORT_BURN_IN,
+  drawExportHudBurnIn,
+  ExportBurnInOptions,
+  hasAnyBurnIn,
+} from './ExportHudBurnIn';
 import { drawSyncViewWatermark } from './ExportWatermark';
 
 export type LiveRecordCodec = 'auto' | 'vp9' | 'av1' | 'h264-mp4';
@@ -7,6 +14,8 @@ export interface LiveRecordOptions {
   bitrateMbps: number;
   codec: LiveRecordCodec;
   includeWatermark?: boolean;
+  burnIn?: Partial<ExportBurnInOptions>;
+  getBurnInFrameData?: (width: number, height: number) => BurnInFrameData;
   onFailure?: () => void;
 }
 
@@ -82,8 +91,15 @@ export class ClipRecorder {
       throw new Error('MediaRecorder / canvas.captureStream is not supported in this browser.');
     }
 
+    const effectiveBurnIn: ExportBurnInOptions = {
+      ...DEFAULT_EXPORT_BURN_IN,
+      ...(options.burnIn ?? {}),
+      watermark: Boolean(options.burnIn?.watermark ?? options.includeWatermark),
+    };
+    const needsComposite = hasAnyBurnIn(effectiveBurnIn);
+
     let captureSourceCanvas: HTMLCanvasElement = canvas;
-    if (options.includeWatermark) {
+    if (needsComposite) {
       const compCanvas = document.createElement('canvas');
       compCanvas.width = Math.max(2, canvas.width || 1280);
       compCanvas.height = Math.max(2, canvas.height || 720);
@@ -97,7 +113,17 @@ export class ClipRecorder {
             compCanvas.height = h;
           }
           compCtx.drawImage(canvas, 0, 0, w, h);
-          drawSyncViewWatermark(compCtx, w, h);
+          if (options.getBurnInFrameData) {
+            drawExportHudBurnIn(
+              compCtx,
+              w,
+              h,
+              options.getBurnInFrameData(w, h),
+              effectiveBurnIn,
+            );
+          } else if (effectiveBurnIn.watermark) {
+            drawSyncViewWatermark(compCtx, w, h);
+          }
         };
         paintFrame();
         const pump = () => {
