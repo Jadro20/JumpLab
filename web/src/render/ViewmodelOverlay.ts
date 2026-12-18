@@ -58,6 +58,8 @@ interface BonemergedWeaponEntry {
 }
 
 const DEFAULT_VM_FOV = 70;
+/** Matches TF2 left-arm/left-hand bones on c_soldier_arms (used to hide the floating Original left hand at high FOV). */
+const LEFT_ARM_BONE_RE = /(?:^|_)l(?:_|$)|left/;
 const _chamsCol1 = new THREE.Color();
 const _chamsCol2 = new THREE.Color();
 const _armsCol1 = new THREE.Color();
@@ -440,6 +442,16 @@ export class ViewmodelOverlay {
         this.sampleArmsClip(armsEntry, def.clips.idle, time, true);
       }
       this.bonemergeWeapon(wepEntry, armsEntry);
+
+      // Fix Valve's famous Original high-FOV floating left hand bug by collapsing left-arm skin matrices
+      if (def.animGroup === 'orig') {
+        for (let i = 0; i < armsEntry.skin.length; i++) {
+          if (LEFT_ARM_BONE_RE.test(armsEntry.model.bones[i].lowerName)) {
+            armsEntry.skin[i].makeScale(0, 0, 0);
+            armsEntry.skin[i].setPosition(0, 0, 1000);
+          }
+        }
+      }
 
       // Update viewmodel FOV scale & Minmode offset
       const fovScale = viewmodelFovToProjScale(this.viewmodelFov);
