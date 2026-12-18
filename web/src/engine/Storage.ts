@@ -74,6 +74,31 @@ export function loadSavedViewerSettings(): Partial<ViewerSettings> {
       out.fovDesired = Math.max(70, Math.min(120, parsed.fovDesired));
     }
     if (parsed.viewmodel) out.viewmodel = parsed.viewmodel;
+    if (typeof parsed.viewmodelFov === 'number' && Number.isFinite(parsed.viewmodelFov)) {
+      out.viewmodelFov = Math.max(54, Math.min(100, parsed.viewmodelFov));
+    }
+    if (typeof parsed.viewmodelMinmode === 'boolean') {
+      out.viewmodelMinmode = parsed.viewmodelMinmode;
+    }
+    // Weapon & Rocket Chams Studio settings
+    if (typeof parsed.weaponChamsEnabled === 'boolean') out.weaponChamsEnabled = parsed.weaponChamsEnabled;
+    if (isValidChamsMode(parsed.weaponChamsStyle)) out.weaponChamsStyle = parsed.weaponChamsStyle;
+    if (typeof parsed.weaponChamsColor === 'string' && (parsed.weaponChamsColor === '' || /^#[0-9a-fA-F]{6}$/.test(parsed.weaponChamsColor))) {
+      out.weaponChamsColor = parsed.weaponChamsColor;
+    }
+    if (typeof parsed.weaponChamsColor2 === 'string' && /^#[0-9a-fA-F]{6}$/.test(parsed.weaponChamsColor2)) {
+      out.weaponChamsColor2 = parsed.weaponChamsColor2;
+    }
+    if (typeof parsed.weaponChamsApplyPov === 'boolean') out.weaponChamsApplyPov = parsed.weaponChamsApplyPov;
+    if (typeof parsed.weaponChamsApplyThirdPerson === 'boolean') out.weaponChamsApplyThirdPerson = parsed.weaponChamsApplyThirdPerson;
+    if (typeof parsed.rocketChamsEnabled === 'boolean') out.rocketChamsEnabled = parsed.rocketChamsEnabled;
+    if (isValidChamsMode(parsed.rocketChamsStyle)) out.rocketChamsStyle = parsed.rocketChamsStyle;
+    if (typeof parsed.rocketChamsColor === 'string' && (parsed.rocketChamsColor === '' || /^#[0-9a-fA-F]{6}$/.test(parsed.rocketChamsColor))) {
+      out.rocketChamsColor = parsed.rocketChamsColor;
+    }
+    if (typeof parsed.rocketChamsColor2 === 'string' && /^#[0-9a-fA-F]{6}$/.test(parsed.rocketChamsColor2)) {
+      out.rocketChamsColor2 = parsed.rocketChamsColor2;
+    }
     if (typeof parsed.showTriggers === 'boolean') out.showTriggers = parsed.showTriggers;
     if (typeof parsed.showPlayerclips === 'boolean') out.showPlayerclips = parsed.showPlayerclips;
     if (typeof parsed.showCheckpoints === 'boolean') out.showCheckpoints = parsed.showCheckpoints;

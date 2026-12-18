@@ -2,8 +2,12 @@ use crate::format::{
     ProjectileSample, ProjectileTrack, RunMetadata, SyncRun, WearableInfo, FLAG_ALIVE,
     FLAG_ATTACKING, FLAG_DUCKING, FLAG_IN_WATER, FLAG_JUMPING, FLAG_ON_GROUND,
     FLAG_SECONDARY_ATTACK, PROJ_KIND_OTHER, PROJ_KIND_PIPE, PROJ_KIND_ROCKET, PROJ_KIND_STICKY,
-    WEAPON_GRENADE_LAUNCHER, WEAPON_MELEE, WEAPON_ORIGINAL, WEAPON_ROCKET_LAUNCHER,
-    WEAPON_SHOTGUN, WEAPON_STICKYBOMB, WEAPON_UNKNOWN,
+    WEAPON_AIR_STRIKE, WEAPON_BEGGARS_BAZOOKA, WEAPON_BLACK_BOX, WEAPON_COW_MANGLER,
+    WEAPON_DIRECT_HIT, WEAPON_GRENADE_LAUNCHER, WEAPON_IRON_BOMBER, WEAPON_LIBERTY_LAUNCHER,
+    WEAPON_LOCH_N_LOAD, WEAPON_LOOSE_CANNON, WEAPON_MARKET_GARDENER, WEAPON_MELEE,
+    WEAPON_ORIGINAL, WEAPON_PANIC_ATTACK, WEAPON_QUICKIEBOMB, WEAPON_RESERVE_SHOOTER,
+    WEAPON_ROCKET_JUMPER, WEAPON_ROCKET_LAUNCHER, WEAPON_SCOTTISH_RESISTANCE, WEAPON_SHOTGUN,
+    WEAPON_STICKYBOMB, WEAPON_STICKY_JUMPER, WEAPON_UNKNOWN,
 };
 use anyhow::{anyhow, Context, Result};
 use bitbuffer::BitRead;
@@ -274,16 +278,51 @@ struct LiveWeapon {
 
 impl LiveWeapon {
     fn weapon_kind_id(&self) -> u16 {
-        if self.item_def_index == 513 {
-            return WEAPON_ORIGINAL;
+        match self.item_def_index {
+            // Rocket Launchers
+            127 => return WEAPON_DIRECT_HIT,
+            228 | 1085 => return WEAPON_BLACK_BOX,
+            237 => return WEAPON_ROCKET_JUMPER,
+            414 => return WEAPON_LIBERTY_LAUNCHER,
+            441 => return WEAPON_COW_MANGLER,
+            513 => return WEAPON_ORIGINAL,
+            730 => return WEAPON_BEGGARS_BAZOOKA,
+            1104 => return WEAPON_AIR_STRIKE,
+            // Shotguns
+            9 | 10 | 11 | 12 | 199 => return WEAPON_SHOTGUN,
+            415 => return WEAPON_RESERVE_SHOOTER,
+            1153 => return WEAPON_PANIC_ATTACK,
+            // Grenade Launchers
+            19 | 206 | 1007 => return WEAPON_GRENADE_LAUNCHER,
+            308 => return WEAPON_LOCH_N_LOAD,
+            996 => return WEAPON_LOOSE_CANNON,
+            1151 => return WEAPON_IRON_BOMBER,
+            // Stickybomb Launchers
+            20 | 207 | 661 => return WEAPON_STICKYBOMB,
+            130 => return WEAPON_SCOTTISH_RESISTANCE,
+            265 => return WEAPON_STICKY_JUMPER,
+            1150 => return WEAPON_QUICKIEBOMB,
+            // Melee
+            416 => return WEAPON_MARKET_GARDENER,
+            _ => {}
         }
         let n = self.class_name.as_str();
-        if n.contains("RocketLauncher") || n.contains("ParticleCannon") {
+        if n.contains("ParticleCannon") {
+            WEAPON_COW_MANGLER
+        } else if n.contains("DirectHit") {
+            WEAPON_DIRECT_HIT
+        } else if n.contains("AirStrike") {
+            WEAPON_AIR_STRIKE
+        } else if n.contains("RocketLauncher") {
             WEAPON_ROCKET_LAUNCHER
         } else if n.contains("PipebombLauncher") {
             WEAPON_STICKYBOMB
-        } else if n.contains("GrenadeLauncher") || n == "CTFCannon" {
+        } else if n == "CTFCannon" {
+            WEAPON_LOOSE_CANNON
+        } else if n.contains("GrenadeLauncher") {
             WEAPON_GRENADE_LAUNCHER
+        } else if n.contains("Shotgun_Revenge") {
+            WEAPON_PANIC_ATTACK
         } else if n.contains("Shotgun") {
             WEAPON_SHOTGUN
         } else if n.contains("Shovel") || n.contains("Bottle") || n.contains("Sword") || n.contains("Melee") {
@@ -292,6 +331,46 @@ impl LiveWeapon {
             WEAPON_UNKNOWN
         }
     }
+}
+
+fn is_sticky_weapon_id(weapon_id: u16) -> bool {
+    matches!(
+        weapon_id,
+        WEAPON_STICKYBOMB | WEAPON_STICKY_JUMPER | WEAPON_SCOTTISH_RESISTANCE | WEAPON_QUICKIEBOMB
+    )
+}
+
+fn is_non_projectile_weapon_id(weapon_id: u16) -> bool {
+    matches!(
+        weapon_id,
+        WEAPON_SHOTGUN
+            | WEAPON_RESERVE_SHOOTER
+            | WEAPON_PANIC_ATTACK
+            | WEAPON_MELEE
+            | WEAPON_MARKET_GARDENER
+    )
+}
+
+fn is_rocket_weapon_id(weapon_id: u16) -> bool {
+    matches!(
+        weapon_id,
+        WEAPON_ROCKET_LAUNCHER
+            | WEAPON_ORIGINAL
+            | WEAPON_ROCKET_JUMPER
+            | WEAPON_COW_MANGLER
+            | WEAPON_BEGGARS_BAZOOKA
+            | WEAPON_DIRECT_HIT
+            | WEAPON_BLACK_BOX
+            | WEAPON_LIBERTY_LAUNCHER
+            | WEAPON_AIR_STRIKE
+    )
+}
+
+fn is_grenade_weapon_id(weapon_id: u16) -> bool {
+    matches!(
+        weapon_id,
+        WEAPON_GRENADE_LAUNCHER | WEAPON_IRON_BOMBER | WEAPON_LOOSE_CANNON | WEAPON_LOCH_N_LOAD
+    )
 }
 
 fn classify_projectile_class(class_name: &str) -> u32 {
@@ -1175,7 +1254,7 @@ impl RunSlicerHandler {
                     attacking = true;
                     self.last_next_attack = wep.next_primary_attack;
                 }
-                if weapon_id == WEAPON_STICKYBOMB && wep.charge_begin_time > 0.0 {
+                if is_sticky_weapon_id(weapon_id) && wep.charge_begin_time > 0.0 {
                     attacking = true;
                 }
                 self.last_weapon_clip = Some(wep.clip1);
@@ -1602,7 +1681,7 @@ impl MessageHandler for RunSlicerHandler {
                 }
 
                 let wep_id = self.active_weapon_id[idx];
-                if wep_id == WEAPON_SHOTGUN || wep_id == WEAPON_MELEE {
+                if is_non_projectile_weapon_id(wep_id) {
                     continue;
                 }
 
@@ -1615,17 +1694,16 @@ impl MessageHandler for RunSlicerHandler {
                     continue;
                 }
 
-                let kind = match wep_id {
-                    WEAPON_ROCKET_LAUNCHER | WEAPON_ORIGINAL => PROJ_KIND_ROCKET,
-                    WEAPON_GRENADE_LAUNCHER => PROJ_KIND_PIPE,
-                    WEAPON_STICKYBOMB => PROJ_KIND_STICKY,
-                    _ => {
-                        if player_class == "demoman" || player_class == "demo" {
-                            PROJ_KIND_STICKY
-                        } else {
-                            PROJ_KIND_ROCKET
-                        }
-                    }
+                let kind = if is_rocket_weapon_id(wep_id) {
+                    PROJ_KIND_ROCKET
+                } else if is_grenade_weapon_id(wep_id) {
+                    PROJ_KIND_PIPE
+                } else if is_sticky_weapon_id(wep_id) {
+                    PROJ_KIND_STICKY
+                } else if player_class == "demoman" || player_class == "demo" {
+                    PROJ_KIND_STICKY
+                } else {
+                    PROJ_KIND_ROCKET
                 };
 
                 let eye = [
@@ -1976,7 +2054,7 @@ mod tests {
             class_name: "CTFParticleCannon".to_string(),
             ..Default::default()
         };
-        assert_eq!(cow_mangler.weapon_kind_id(), WEAPON_ROCKET_LAUNCHER);
+        assert_eq!(cow_mangler.weapon_kind_id(), WEAPON_COW_MANGLER);
         assert_eq!(classify_projectile_class("CTFProjectile_EnergyBall"), PROJ_KIND_ROCKET);
         assert_eq!(classify_projectile_class("CTFProjectile_Rocket"), PROJ_KIND_ROCKET);
 
@@ -1984,7 +2062,51 @@ mod tests {
             class_name: "CTFCannon".to_string(),
             ..Default::default()
         };
-        assert_eq!(loose_cannon.weapon_kind_id(), WEAPON_GRENADE_LAUNCHER);
+        assert_eq!(loose_cannon.weapon_kind_id(), WEAPON_LOOSE_CANNON);
         assert_eq!(classify_projectile_class("CTFProjectile_Cannonball"), PROJ_KIND_PIPE);
+    }
+
+    #[test]
+    fn item_def_index_jump_loadout_classification() {
+        let cases: &[(i32, &str, u16)] = &[
+            (127, "CTFRocketLauncher_DirectHit", WEAPON_DIRECT_HIT),
+            (228, "CTFRocketLauncher", WEAPON_BLACK_BOX),
+            (237, "CTFRocketLauncher", WEAPON_ROCKET_JUMPER),
+            (414, "CTFRocketLauncher", WEAPON_LIBERTY_LAUNCHER),
+            (441, "CTFParticleCannon", WEAPON_COW_MANGLER),
+            (513, "CTFRocketLauncher", WEAPON_ORIGINAL),
+            (730, "CTFRocketLauncher", WEAPON_BEGGARS_BAZOOKA),
+            (1104, "CTFRocketLauncher_AirStrike", WEAPON_AIR_STRIKE),
+            (10, "CTFShotgun_Soldier", WEAPON_SHOTGUN),
+            (199, "CTFShotgun_Soldier", WEAPON_SHOTGUN),
+            (415, "CTFShotgun_Soldier", WEAPON_RESERVE_SHOOTER),
+            (1153, "CTFShotgun_Revenge", WEAPON_PANIC_ATTACK),
+            (19, "CTFGrenadeLauncher", WEAPON_GRENADE_LAUNCHER),
+            (308, "CTFGrenadeLauncher", WEAPON_LOCH_N_LOAD),
+            (996, "CTFCannon", WEAPON_LOOSE_CANNON),
+            (1151, "CTFGrenadeLauncher", WEAPON_IRON_BOMBER),
+            (20, "CTFPipebombLauncher", WEAPON_STICKYBOMB),
+            (130, "CTFPipebombLauncher", WEAPON_SCOTTISH_RESISTANCE),
+            (265, "CTFPipebombLauncher", WEAPON_STICKY_JUMPER),
+            (1150, "CTFPipebombLauncher", WEAPON_QUICKIEBOMB),
+            (416, "CTFShovel", WEAPON_MARKET_GARDENER),
+        ];
+        for &(item_def, cls, expected) in cases {
+            let wep = LiveWeapon {
+                class_name: cls.to_string(),
+                item_def_index: item_def,
+                ..Default::default()
+            };
+            assert_eq!(wep.weapon_kind_id(), expected, "item_def={item_def} cls={cls}");
+        }
+        assert!(is_rocket_weapon_id(WEAPON_COW_MANGLER));
+        assert!(is_rocket_weapon_id(WEAPON_ROCKET_JUMPER));
+        assert!(is_rocket_weapon_id(WEAPON_BEGGARS_BAZOOKA));
+        assert!(is_sticky_weapon_id(WEAPON_STICKY_JUMPER));
+        assert!(is_grenade_weapon_id(WEAPON_IRON_BOMBER));
+        assert!(is_non_projectile_weapon_id(WEAPON_SHOTGUN));
+        assert!(is_non_projectile_weapon_id(WEAPON_RESERVE_SHOOTER));
+        assert!(is_non_projectile_weapon_id(WEAPON_PANIC_ATTACK));
+        assert!(is_non_projectile_weapon_id(WEAPON_MARKET_GARDENER));
     }
 }

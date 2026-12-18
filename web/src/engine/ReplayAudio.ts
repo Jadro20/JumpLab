@@ -1,4 +1,22 @@
-import { createEmptySample, PROJ_KIND_PIPE, PROJ_KIND_ROCKET, PROJ_KIND_STICKY, RunTrack, WEAPON_ORIGINAL } from './RunTrack';
+import {
+  createEmptySample,
+  PROJ_KIND_PIPE,
+  PROJ_KIND_ROCKET,
+  PROJ_KIND_STICKY,
+  RunTrack,
+  WEAPON_AIR_STRIKE,
+  WEAPON_BLACK_BOX,
+  WEAPON_COW_MANGLER,
+  WEAPON_DIRECT_HIT,
+  WEAPON_LIBERTY_LAUNCHER,
+  WEAPON_LOCH_N_LOAD,
+  WEAPON_LOOSE_CANNON,
+  WEAPON_ORIGINAL,
+  WEAPON_RESERVE_SHOOTER,
+  WEAPON_ROCKET_JUMPER,
+  WEAPON_SHOTGUN,
+  WEAPON_STICKY_JUMPER,
+} from './RunTrack';
 
 export const DEFAULT_MASTER_VOLUME = 0.05;
 
@@ -33,7 +51,22 @@ export interface ReplayCue {
   x: number;
   y: number;
   z: number;
+  weaponId?: number;
 }
+
+const SPECIAL_SOUND_WEAPONS = new Set<number>([
+  WEAPON_ROCKET_JUMPER,
+  WEAPON_COW_MANGLER,
+  WEAPON_DIRECT_HIT,
+  WEAPON_BLACK_BOX,
+  WEAPON_LIBERTY_LAUNCHER,
+  WEAPON_AIR_STRIKE,
+  WEAPON_SHOTGUN,
+  WEAPON_RESERVE_SHOOTER,
+  WEAPON_STICKY_JUMPER,
+  WEAPON_LOOSE_CANNON,
+  WEAPON_LOCH_N_LOAD,
+]);
 
 const timelines = new WeakMap<RunTrack, ReplayCue[]>();
 export function replayCues(track: RunTrack): ReplayCue[] {
@@ -46,7 +79,14 @@ export function replayCues(track: RunTrack): ReplayCue[] {
     track.sampleAtDemoTick(proj.spawnTick, player);
     const original = proj.kind === PROJ_KIND_ROCKET && player.activeWeaponId === WEAPON_ORIGINAL;
     const variant = Math.abs(proj.spawnTick + 31 * proj.entityId) % 3;
-    const shared = { projKind: proj.kind, original, variant };
+    const shared: { projKind: number; original: boolean; variant: number; weaponId?: number } = {
+      projKind: proj.kind,
+      original,
+      variant,
+    };
+    if (SPECIAL_SOUND_WEAPONS.has(player.activeWeaponId)) {
+      shared.weaponId = player.activeWeaponId;
+    }
     cues.push({ ...shared, kind: 'launch', tick: proj.spawnTick, x: player.originX,
       y: player.originZ + player.viewOffsetZ, z: -player.originY });
     if (proj.hasDetonation) cues.push({ ...shared, kind: 'blast', tick: proj.endTick,
@@ -68,12 +108,83 @@ export function nextCue(cues: ReplayCue[], tick: number): number {
   return lo;
 }
 
-export const SAMPLE_KEYS = ['rocket','original','pipe','sticky','quake_explode','explode1','explode2','explode3'] as const;
+export const SAMPLE_KEYS = [
+  'rocket',
+  'original',
+  'rocket_jumper',
+  'rocket_jumper_explode',
+  'cow_mangler',
+  'cow_mangler_explode',
+  'directhit',
+  'directhit_explode',
+  'blackbox',
+  'blackbox_explode',
+  'liberty_launcher',
+  'airstrike',
+  'airstrike_explode',
+  'shotgun',
+  'reserve_shooter',
+  'pipe',
+  'loose_cannon',
+  'loose_cannon_explode',
+  'loch_n_load',
+  'sticky',
+  'sticky_jumper',
+  'sticky_jumper_explode',
+  'quake_explode',
+  'explode1',
+  'explode2',
+  'explode3',
+] as const;
 export type SampleKey = typeof SAMPLE_KEYS[number];
-export function cueSample(cue: Pick<ReplayCue, 'projKind'|'kind'|'original'|'variant'>, mix: AudioMix): SampleKey {
-  const original = cue.projKind === PROJ_KIND_ROCKET && (mix.rocket === 'auto' ? cue.original : mix.rocket === 'original');
-  if (cue.kind === 'blast') return original ? 'quake_explode' : (['explode1','explode2','explode3'] as const)[cue.variant];
-  if (cue.projKind === PROJ_KIND_STICKY) return 'sticky';
-  if (cue.projKind === PROJ_KIND_PIPE) return 'pipe';
-  return original ? 'original' : 'rocket';
+
+export function cueSample(
+  cue: Pick<ReplayCue, 'projKind' | 'kind' | 'original' | 'variant' | 'weaponId'>,
+  mix: AudioMix,
+): SampleKey {
+  const wid = cue.weaponId;
+  if (cue.projKind === PROJ_KIND_ROCKET && mix.rocket !== 'stock') {
+    if (mix.rocket === 'original' || cue.original) {
+      return cue.kind === 'blast' ? 'quake_explode' : 'original';
+    }
+    if (wid === WEAPON_ROCKET_JUMPER) {
+      return cue.kind === 'blast' ? 'rocket_jumper_explode' : 'rocket_jumper';
+    }
+    if (wid === WEAPON_COW_MANGLER) {
+      return cue.kind === 'blast' ? 'cow_mangler_explode' : 'cow_mangler';
+    }
+    if (wid === WEAPON_DIRECT_HIT) {
+      return cue.kind === 'blast' ? 'directhit_explode' : 'directhit';
+    }
+    if (wid === WEAPON_BLACK_BOX) {
+      return cue.kind === 'blast' ? 'blackbox_explode' : 'blackbox';
+    }
+    if (wid === WEAPON_LIBERTY_LAUNCHER && cue.kind === 'launch') {
+      return 'liberty_launcher';
+    }
+    if (wid === WEAPON_AIR_STRIKE) {
+      return cue.kind === 'blast' ? 'airstrike_explode' : 'airstrike';
+    }
+  }
+  if (cue.projKind === PROJ_KIND_STICKY) {
+    if (wid === WEAPON_STICKY_JUMPER) {
+      return cue.kind === 'blast' ? 'sticky_jumper_explode' : 'sticky_jumper';
+    }
+    if (cue.kind === 'launch') return 'sticky';
+  }
+  if (cue.projKind === PROJ_KIND_PIPE) {
+    if (wid === WEAPON_LOOSE_CANNON) {
+      return cue.kind === 'blast' ? 'loose_cannon_explode' : 'loose_cannon';
+    }
+    if (wid === WEAPON_LOCH_N_LOAD && cue.kind === 'launch') {
+      return 'loch_n_load';
+    }
+    if (cue.kind === 'launch') return 'pipe';
+  }
+  if (cue.kind === 'blast') {
+    return (['explode1', 'explode2', 'explode3'] as const)[cue.variant];
+  }
+  if (wid === WEAPON_RESERVE_SHOOTER) return 'reserve_shooter';
+  if (wid === WEAPON_SHOTGUN) return 'shotgun';
+  return 'rocket';
 }

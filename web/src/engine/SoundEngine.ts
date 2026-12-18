@@ -32,19 +32,22 @@ function outputBus(ctx: BaseAudioContext) {
 
 // A short noise burst with a low-frequency impact for installations missing a sample.
 function fallbackBuffer(ctx: AudioContext, key: SampleKey): AudioBuffer {
-  const blast = key.startsWith('explode') || key === 'quake_explode';
-  const pipe = key === 'sticky' || key === 'pipe';
-  const duration = blast ? 0.72 : 0.32;
+  const blast = key.includes('explode');
+  const pipe = key.includes('sticky') || key === 'pipe' || key === 'loose_cannon' || key === 'loch_n_load';
+  const energy = key.includes('cow_mangler');
+  const shotgun = key === 'shotgun' || key === 'reserve_shooter';
+  const duration = blast ? 0.72 : shotgun ? 0.22 : 0.32;
   const result = ctx.createBuffer(1, Math.ceil(duration * ctx.sampleRate), ctx.sampleRate);
   const data = result.getChannelData(0);
   let seed = 971 + SAMPLE_KEYS.indexOf(key), phase = 0, low = 0;
   for (let i = 0; i < data.length; i++) {
     const t = i / ctx.sampleRate;
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    low += ((seed / 0x80000000 - 1) - low) * (blast ? 0.32 : 0.6) * Math.exp(-5*t);
-    phase += 2*Math.PI * ((pipe ? 85 : 35) + (blast ? 70 : 120)*Math.exp(-18*t)) / ctx.sampleRate;
-    data[i] = Math.min(1,t*1000) * (Math.sin(phase)*0.45*Math.exp(-(blast ? 9 : 21)*t)
-      + low*0.9*Math.exp(-(blast ? 7 : 14)*t));
+    low += ((seed / 0x80000000 - 1) - low) * (blast ? 0.32 : shotgun ? 0.78 : 0.6) * Math.exp(-(shotgun ? 12 : 5) * t);
+    const baseHz = energy ? 240 + 480 * Math.exp(-14 * t) : (pipe ? 85 : 35) + (blast ? 70 : 120) * Math.exp(-18 * t);
+    phase += 2 * Math.PI * baseHz / ctx.sampleRate;
+    data[i] = Math.min(1, t * 1000) * (Math.sin(phase) * (energy ? 0.55 : 0.45) * Math.exp(-(blast ? 9 : 21) * t)
+      + low * (energy ? 0.5 : 0.9) * Math.exp(-(blast ? 7 : shotgun ? 18 : 14) * t));
   }
   return result;
 }
@@ -152,7 +155,7 @@ export class SoundEngine {
     this.voices = [];
   }
 
-  play(cue: Pick<ReplayCue,'kind'|'projKind'|'original'|'variant'>, distance: number, direction: number,
+  play(cue: Pick<ReplayCue,'kind'|'projKind'|'original'|'variant'|'weaponId'>, distance: number, direction: number,
     ghost: boolean, fromFrameEnd: number, fromFrameStart: number) {
     if (this.muted || this.level <= 0) return;
     const mix = this.mix;
@@ -195,7 +198,7 @@ export class SoundEngine {
         this.fallback.set(ev.key, buffer);
       }
     }
-    const compact = ev.key.startsWith('explode') || ev.key === 'quake_explode' ? 0.65 : 0.40;
+    const compact = ev.key.includes('explode') ? 0.65 : 0.40;
     const short = Math.min(buffer.duration, compact);
     const length = short + ev.tails * (buffer.duration - short);
     const source = ctx.createBufferSource();

@@ -9,6 +9,11 @@ import {
 import { sourceToThree } from '../engine/coords';
 import { SharedLightingUniforms } from './DynamicLights';
 import {
+  applyChamsToShaderMaterial,
+  resolveRocketChamsUniforms,
+  type WeaponAndProjectileChamsConfig,
+} from './WeaponChams';
+import {
   createStickyOutlineMaterial,
   createStickyXRayMaterial,
   createTf2ProjectileMaterials,
@@ -35,6 +40,8 @@ const _pos = new THREE.Vector3();
 const _dir = new THREE.Vector3();
 const _target = new THREE.Vector3();
 const _alignOffset = new THREE.Vector3();
+const _chamsCol1 = new THREE.Color();
+const _chamsCol2 = new THREE.Color();
 
 function parseCssHex(css: string, fallback: number): number {
   const clean = css.trim().replace(/^#/, '');
@@ -206,6 +213,7 @@ export class ProjectileRenderer {
   private projectileScale = 1.0;
   private isXRay = false;
   private disposed = false;
+  private chamsConfig?: WeaponAndProjectileChamsConfig;
 
   private fxConfig: ProjectileFxConfig = {
     useTf2Models: true,
@@ -544,6 +552,42 @@ export class ProjectileRenderer {
       this.tf2StickyXRayMat.uniforms.uTime.value = elapsedSec;
     }
 
+    // Update Rocket / Projectile Chams uniforms (reuses all 20 Chams Studio styles)
+    const projOp = this.isGhostStyle ? this.ghostOpacity : 1.0;
+    const resolvedProjChams = resolveRocketChamsUniforms(
+      this.chamsConfig,
+      this.accentHex,
+      _chamsCol1,
+      _chamsCol2,
+    );
+    if (resolvedProjChams.enabled) {
+      for (const m of this.rocketTf2Mats) {
+        applyChamsToShaderMaterial(m, resolvedProjChams, elapsedSec, projOp);
+      }
+      for (const m of this.stickyTf2Mats) {
+        applyChamsToShaderMaterial(m, resolvedProjChams, elapsedSec, projOp);
+      }
+      for (const m of this.pipeTf2Mats) {
+        applyChamsToShaderMaterial(m, resolvedProjChams, elapsedSec, projOp);
+      }
+      this.rocketMat.color.copy(resolvedProjChams.color);
+      this.pipeMat.color.copy(resolvedProjChams.color);
+      this.stickyMat.color.copy(resolvedProjChams.color);
+    } else {
+      for (const m of this.rocketTf2Mats) {
+        if (m.uniforms.uChamsStyle) m.uniforms.uChamsStyle.value = 0;
+        if (m.uniforms.uTime) m.uniforms.uTime.value = elapsedSec;
+      }
+      for (const m of this.stickyTf2Mats) {
+        if (m.uniforms.uChamsStyle) m.uniforms.uChamsStyle.value = 0;
+        if (m.uniforms.uTime) m.uniforms.uTime.value = elapsedSec;
+      }
+      for (const m of this.pipeTf2Mats) {
+        if (m.uniforms.uChamsStyle) m.uniforms.uChamsStyle.value = 0;
+        if (m.uniforms.uTime) m.uniforms.uTime.value = elapsedSec;
+      }
+    }
+
     // Subtle thruster flame flicker
     const flicker = 0.85 + 0.25 * Math.sin(elapsedSec * 48.0);
 
@@ -856,6 +900,11 @@ export class ProjectileRenderer {
 
   setColor(colorHex: number): void {
     this.accentHex = colorHex;
+    this.applyColorPalette();
+  }
+
+  setChamsConfig(cfg?: WeaponAndProjectileChamsConfig): void {
+    this.chamsConfig = cfg;
     this.applyColorPalette();
   }
 

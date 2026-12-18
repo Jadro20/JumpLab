@@ -100,6 +100,23 @@ export const WEAPON_STICKYBOMB = 3;
 export const WEAPON_GRENADE_LAUNCHER = 4;
 export const WEAPON_SHOTGUN = 5;
 export const WEAPON_MELEE = 6;
+// Extended jump loadout weapons (v1.4.0, backwards-compatible u16 IDs)
+export const WEAPON_ROCKET_JUMPER = 7;
+export const WEAPON_COW_MANGLER = 8;
+export const WEAPON_BEGGARS_BAZOOKA = 9;
+export const WEAPON_DIRECT_HIT = 10;
+export const WEAPON_BLACK_BOX = 11;
+export const WEAPON_LIBERTY_LAUNCHER = 12;
+export const WEAPON_AIR_STRIKE = 13;
+export const WEAPON_RESERVE_SHOOTER = 14;
+export const WEAPON_PANIC_ATTACK = 15;
+export const WEAPON_STICKY_JUMPER = 16;
+export const WEAPON_SCOTTISH_RESISTANCE = 17;
+export const WEAPON_QUICKIEBOMB = 18;
+export const WEAPON_IRON_BOMBER = 19;
+export const WEAPON_LOOSE_CANNON = 20;
+export const WEAPON_LOCH_N_LOAD = 21;
+export const WEAPON_MARKET_GARDENER = 22;
 
 export interface WearableInfo {
   modelPath: string;

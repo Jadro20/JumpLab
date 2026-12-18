@@ -20,16 +20,42 @@ export type Tf2ModelKey =
   | 'soldier_blu'
   | 'demo'
   | 'demo_blu'
-  | 'pov_rocketlauncher' | 'pov_stickybomb' | 'pov_grenadelauncher'
+  | 'pov_soldier_arms'
+  | 'pov_demo_arms'
+  | 'pov_rocketlauncher'
+  | 'pov_stickybomb'
+  | 'pov_grenadelauncher'
   | 'rocketlauncher'
   | 'original'
+  | 'rocketjumper'
+  | 'cowmangler'
+  | 'cowmangler_blu'
+  | 'beggars'
+  | 'directhit'
+  | 'blackbox'
+  | 'libertylauncher'
+  | 'airstrike'
+  | 'shotgun'
+  | 'reserveshooter'
+  | 'panicattack'
+  | 'shovel'
+  | 'marketgardener'
   | 'stickybomb'
+  | 'stickyjumper'
+  | 'scottishresistance'
+  | 'quickiebomb'
   | 'grenadelauncher'
+  | 'ironbomber'
+  | 'loosecannon'
+  | 'lochnload'
+  | 'bottle'
   | 'w_rocket'
+  | 'w_airstrike_rocket'
   | 'w_stickybomb'
   | 'w_stickybomb_blu'
   | 'w_pipe'
-  | 'w_pipe_blu';
+  | 'w_pipe_blu'
+  | 'w_cannonball';
 
 export interface StandaloneModelMaterialFlags {
   noCull: boolean;
@@ -1276,6 +1302,11 @@ const TF2_VM_VERT = /* glsl */ `
   #endif
   varying vec2 vUv;
   varying vec3 vViewNormal;
+  varying vec3 vLocalPos;
+  varying vec3 vLocalNormal;
+  varying vec3 vViewPos;
+  uniform float uVmFovScale;
+  uniform vec3 uVmOffset;
   #ifdef POV_BONES
     attribute vec4 skinWeight;
     attribute vec4 skinIndex;
@@ -1286,19 +1317,28 @@ const TF2_VM_VERT = /* glsl */ `
     vec4 p = vec4(position, 1.);
     vec3 n = normal;
     #ifdef POV_BONES
-      mat4 skin = uBones[int(skinIndex.x)] * skinWeight.x + uBones[int(skinIndex.y)] * skinWeight.y
-                + uBones[int(skinIndex.z)] * skinWeight.z + uBones[int(skinIndex.w)] * skinWeight.w;
+      int i0 = clamp(int(skinIndex.x + 0.5), 0, POV_BONES - 1);
+      int i1 = clamp(int(skinIndex.y + 0.5), 0, POV_BONES - 1);
+      int i2 = clamp(int(skinIndex.z + 0.5), 0, POV_BONES - 1);
+      int i3 = clamp(int(skinIndex.w + 0.5), 0, POV_BONES - 1);
+      mat4 skin = uBones[i0] * skinWeight.x + uBones[i1] * skinWeight.y
+                + uBones[i2] * skinWeight.z + uBones[i3] * skinWeight.w;
       p = skin * p;
-      n = mat3(skin) * n;
+      n = normalize(mat3(skin) * n + vec3(0.00001));
     #endif
-    vViewNormal = normalize(normalMatrix * n);
+    vLocalPos = p.xyz;
+    vLocalNormal = n;
+    vec4 mvPos = modelViewMatrix * (p + vec4(uVmOffset, 0.0));
+    vViewPos = mvPos.xyz;
+    vViewNormal = normalize(normalMatrix * n + vec3(0.00001));
     #ifdef WEAPON_SURFACE
-      vSweep = -(modelViewMatrix * p).z * .032;
+      vSweep = -mvPos.z * .032;
     #endif
-    gl_Position = projectionMatrix * modelViewMatrix * p;
+    gl_Position = projectionMatrix * mvPos;
     #ifdef POV_BONES
-      // Separate weapon lens; keep the hands inside narrow split-screen panes.
-      gl_Position.xy *= min(2.60 / projectionMatrix[1][1], 1.96 / projectionMatrix[0][0]);
+      // Separate viewmodel FOV lens; keeps hands framed inside narrow split-screen panes.
+      float fovScale = max(0.85, uVmFovScale);
+      gl_Position.xy *= min(fovScale / max(projectionMatrix[1][1], 0.01), (fovScale * 0.75) / max(projectionMatrix[0][0], 0.01));
     #endif
     gl_Position.z = -0.999 * gl_Position.w + gl_Position.z * 0.0005;
   }
@@ -1310,8 +1350,21 @@ const TF2_VM_FRAG = /* glsl */ `
   uniform sampler2D uMap;
   uniform float uExposure;
   uniform float uEnhanced;
+  // Weapon Chams Studio uniforms (0 = Standard TF2 weapon rendering)
+  uniform int uChamsStyle;
+  uniform vec3 uColor;
+  uniform vec3 uColor2;
+  uniform float uTime;
+  uniform float uAnimSpeed;
+  uniform float uPatternScale;
+  uniform float uTintStrength;
+  uniform float uRimGlow;
+  uniform float uOpacity;
   varying vec2 vUv;
   varying vec3 vViewNormal;
+  varying vec3 vLocalPos;
+  varying vec3 vLocalNormal;
+  varying vec3 vViewPos;
 
   vec3 acesFilmic(vec3 x) {
     const float a = 2.51;
@@ -1322,13 +1375,15 @@ const TF2_VM_FRAG = /* glsl */ `
     return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
   }
 
+  ${CHAMS_GLSL_LIBRARY}
+
   void main() {
     vec3 n = normalize(vViewNormal);
-    float keyLight = max(dot(n, normalize(vec3(0.35, 0.75, 0.6))), 0.0);
-    float fillLight = max(dot(n, normalize(vec3(-0.5, 0.2, 0.4))), 0.0);
-    float rim = pow(1.0 - abs(n.z), 2.5);
-    vec3 shade = vec3(0.38) + vec3(keyLight * 0.68 + fillLight * 0.24 + rim * 0.18);
-    // uMap is SRGBColorSpace -> already linear; encode back to sRGB cleanly!
+    vec3 localN = normalize(vLocalNormal);
+    if (!gl_FrontFacing) {
+      n = -n;
+      localN = -localN;
+    }
     vec3 texLin = texture2D(uMap, vUv).rgb;
     if (uFinish != 0) {
       float detail = dot(texLin, vec3(0.23,0.67,0.10));
@@ -1343,6 +1398,38 @@ const TF2_VM_FRAG = /* glsl */ `
     #ifdef WEAPON_SURFACE
       texLin = weaponSurface(texLin, vUv, n);
     #endif
+
+    if (uChamsStyle > 0) {
+      vec3 viewDir = normalize(-vViewPos + vec3(0.00001));
+      float dist = max(length(vViewPos), 1.0);
+      vec4 chamsRes = chamsEvaluateStyle(
+        uChamsStyle,
+        n,
+        localN,
+        vLocalPos * 2.2,
+        viewDir,
+        viewDir,
+        dist,
+        texLin,
+        vec3(0.0),
+        1.0,
+        uColor,
+        uColor2,
+        uTintStrength,
+        uRimGlow,
+        uOpacity,
+        uTime,
+        uAnimSpeed,
+        uPatternScale
+      );
+      gl_FragColor = vec4(chamsLinearToSrgb(clamp(chamsRes.rgb, 0.0, 1.0)), clamp(chamsRes.a, 0.0, 1.0));
+      return;
+    }
+
+    float keyLight = max(dot(n, normalize(vec3(0.35, 0.75, 0.6))), 0.0);
+    float fillLight = max(dot(n, normalize(vec3(-0.5, 0.2, 0.4))), 0.0);
+    float rim = pow(1.0 - abs(n.z), 2.5);
+    vec3 shade = vec3(0.38) + vec3(keyLight * 0.68 + fillLight * 0.24 + rim * 0.18);
     vec3 litLin = texLin * shade * clamp(uExposure, 0.75, 1.5);
     vec3 mapped = uEnhanced > 0.5 ? acesFilmic(litLin) : clamp(litLin, 0.0, 1.0);
     gl_FragColor = vec4(pow(max(mapped, vec3(0.0)), vec3(1.0 / 2.2)), 1.0);
@@ -1494,6 +1581,17 @@ export function createTf2ViewmodelMaterials(
         uMap: { value: map },
         uExposure: lighting.uExposure,
         uEnhanced: lighting.uEnhanced,
+        uVmFovScale: { value: 2.6 },
+        uVmOffset: { value: new THREE.Vector3(0, 0, 0) },
+        uChamsStyle: { value: 0 },
+        uColor: { value: new THREE.Color(0xf59e0b) },
+        uColor2: { value: new THREE.Color(DEFAULT_CHAMS_COLOR2) },
+        uTime: { value: 0.0 },
+        uAnimSpeed: { value: DEFAULT_CHAMS_ANIM_SPEED },
+        uPatternScale: { value: DEFAULT_CHAMS_PATTERN_SCALE },
+        uTintStrength: { value: 0.78 },
+        uRimGlow: { value: 1.05 },
+        uOpacity: { value: 1.0 },
       },
       side: THREE.DoubleSide,
     });
@@ -1504,12 +1602,16 @@ const TF2_PROJ_VERT = /* glsl */ `
   varying vec2 vUv;
   varying vec3 vWorldPos;
   varying vec3 vWorldNormal;
+  varying vec3 vLocalPos;
+  varying vec3 vLocalNormal;
 
   void main() {
     vUv = uv;
+    vLocalPos = position;
+    vLocalNormal = normalize(normal + vec3(0.00001));
     vec4 wp = modelMatrix * vec4(position, 1.0);
     vWorldPos = wp.xyz;
-    vWorldNormal = normalize(mat3(modelMatrix) * normal);
+    vWorldNormal = normalize(mat3(modelMatrix) * normal + vec3(0.00001));
     gl_Position = projectionMatrix * viewMatrix * wp;
   }
 `;
@@ -1517,14 +1619,23 @@ const TF2_PROJ_VERT = /* glsl */ `
 const TF2_PROJ_FRAG = /* glsl */ `
   uniform sampler2D uMap;
   uniform vec3 uColor;
+  uniform vec3 uColor2;
+  uniform int uChamsStyle;
   uniform float uOpacity;
   uniform float uStandardMode;
   uniform float uEnhanced;
   uniform float uExposure;
+  uniform float uTime;
+  uniform float uAnimSpeed;
+  uniform float uPatternScale;
+  uniform float uTintStrength;
+  uniform float uRimGlow;
 
   varying vec2 vUv;
   varying vec3 vWorldPos;
   varying vec3 vWorldNormal;
+  varying vec3 vLocalPos;
+  varying vec3 vLocalNormal;
 
   vec3 acesFilmic(vec3 x) {
     const float a = 2.51;
@@ -1535,9 +1646,13 @@ const TF2_PROJ_FRAG = /* glsl */ `
     return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
   }
 
+  ${CHAMS_GLSL_LIBRARY}
+
   void main() {
     vec3 n = normalize(vWorldNormal);
-    vec3 viewDir = normalize(cameraPosition - vWorldPos);
+    vec3 toCam = cameraPosition - vWorldPos;
+    float dist = length(toCam);
+    vec3 viewDir = toCam / max(dist, 0.0001);
     vec3 sunDir = normalize(vec3(0.45, 0.82, 0.36));
     float halfLambert = dot(n, sunDir) * 0.5 + 0.5;
     halfLambert = halfLambert * halfLambert;
@@ -1546,6 +1661,33 @@ const TF2_PROJ_FRAG = /* glsl */ `
 
     // uMap uses SRGBColorSpace -> already linear RGB
     vec3 texLin = texture2D(uMap, vUv).rgb;
+
+    if (uChamsStyle > 0) {
+      vec3 localN = normalize(vLocalNormal);
+      vec4 chamsRes = chamsEvaluateStyle(
+        uChamsStyle,
+        n,
+        localN,
+        vLocalPos * 2.5,
+        viewDir,
+        viewDir,
+        dist,
+        texLin,
+        vec3(0.0),
+        1.0,
+        uColor,
+        uColor2,
+        uTintStrength,
+        uRimGlow,
+        uOpacity,
+        uTime,
+        uAnimSpeed,
+        uPatternScale
+      );
+      gl_FragColor = vec4(chamsLinearToSrgb(clamp(chamsRes.rgb, 0.0, 1.0)), clamp(chamsRes.a, 0.0, 1.0));
+      return;
+    }
+
     vec3 keyCol = vec3(1.04, 1.00, 0.94) * (halfLambert * 0.84);
     vec3 ambCol = mix(vec3(0.32, 0.35, 0.42), vec3(0.62, 0.66, 0.74), hemi);
     vec3 litLin = texLin * (ambCol + keyCol) + mix(texLin, vec3(0.95), 0.4) * (fresnel * 0.25);
@@ -1641,10 +1783,17 @@ export function createTf2ProjectileMaterials(
       uniforms: {
         uMap: { value: map },
         uColor: { value: col.clone() },
+        uColor2: { value: new THREE.Color(DEFAULT_CHAMS_COLOR2) },
+        uChamsStyle: { value: 0 },
         uOpacity: { value: 1.0 },
         uStandardMode: { value: standardMode ? 1.0 : 0.0 },
         uEnhanced: lighting.uEnhanced,
         uExposure: lighting.uExposure,
+        uTime: { value: 0.0 },
+        uAnimSpeed: { value: DEFAULT_CHAMS_ANIM_SPEED },
+        uPatternScale: { value: DEFAULT_CHAMS_PATTERN_SCALE },
+        uTintStrength: { value: 0.82 },
+        uRimGlow: { value: 1.08 },
       },
       transparent: true,
       depthWrite: true,
