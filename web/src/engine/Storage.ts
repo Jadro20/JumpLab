@@ -215,9 +215,6 @@ export function loadSavedViewerSettings(): Partial<ViewerSettings> {
     if (typeof parsed.ghostRimGlow === 'number') {
       out.ghostRimGlow = Math.max(0, Math.min(1.5, parsed.ghostRimGlow));
     }
-    if (typeof parsed.ghostScale === 'number') {
-      out.ghostScale = Math.max(0.75, Math.min(2.0, parsed.ghostScale));
-    }
     if (parsed.trailMode) out.trailMode = parsed.trailMode;
     const tracerMode = parsed.tracerMode ?? parsed.trailMode;
     if (tracerMode === 'none' || tracerMode === '10s' || tracerMode === 'full') out.tracerMode = tracerMode;

@@ -223,7 +223,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       ghostTintStrength: preset.tintStrength,
       ghostRimGlow: preset.rimGlow,
       ghostOpacity: preset.opacity,
-      ghostScale: preset.scale,
       ghostChamsXRay: preset.xray,
       ghostChamsXRayOpacity: preset.xrayOpacity,
       ghostChamsXRayColor: preset.xrayColor,
@@ -916,7 +915,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="w-full"
               />
             </div>
-            <div>
+            <div className="col-span-2">
               <div className="mb-1 flex justify-between text-zinc-400">
                 <span>Ghost Opacity</span>
                 <span className="font-mono font-semibold text-sky-400">
@@ -937,26 +936,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onChangeViewerSettings({ ghostOpacity: Number(e.target.value) })
                 }
                 className="w-full disabled:opacity-40"
-              />
-            </div>
-            <div>
-              <div className="mb-1 flex justify-between text-zinc-400">
-                <span>Model Scale</span>
-                <span className="font-mono text-amber-300">
-                  {viewerSettings.ghostScale.toFixed(2)}×
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0.75}
-                max={2.0}
-                step={0.05}
-                aria-label="Model scale"
-                value={viewerSettings.ghostScale}
-                onChange={(e) =>
-                  onChangeViewerSettings({ ghostScale: Number(e.target.value) })
-                }
-                className="w-full"
               />
             </div>
             <div className="col-span-2">

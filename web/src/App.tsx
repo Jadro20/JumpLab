@@ -126,7 +126,6 @@ export const DEFAULT_VIEWER_SETTINGS: ViewerSettings = {
   tf2TeamSkin: 'blu',
   ghostTintStrength: 0.28,
   ghostRimGlow: 0.72,
-  ghostScale: 1.0,
   showCosmetics: true,
   showUnusuals: true,
   trailMode: 'none',

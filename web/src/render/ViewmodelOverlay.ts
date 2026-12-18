@@ -1,8 +1,17 @@
 import * as THREE from 'three';
 import { WeaponAppearance, WeaponSurface } from './WeaponSurface';
 import {
+  DEFAULT_CHAMS_ANIM_SPEED,
+  DEFAULT_CHAMS_COLOR2,
+  DEFAULT_CHAMS_PATTERN_SCALE,
+  getChamsShaderIndex,
+  type GhostChamsMode,
+} from './ChamsStyles';
+import {
   applyChamsToShaderMaterial,
+  type ResolvedChamsUniforms,
   resolveWeaponChamsUniforms,
+  safeHexColor,
   viewmodelFovToProjScale,
   type WeaponAndProjectileChamsConfig,
 } from './WeaponChams';
@@ -16,6 +25,17 @@ import {
 } from './Tf2AssetLoader';
 
 export type ViewmodelStyle = 'right' | 'left' | 'original' | 'hidden';
+
+export interface PovHandsChamsConfig {
+  mode: GhostChamsMode;
+  color: number;
+  color2: string;
+  animSpeed: number;
+  patternScale: number;
+  tintStrength: number;
+  rimGlow: number;
+  opacity: number;
+}
 
 interface ArmsEntry {
   model: LoadedTf2Model;
@@ -40,6 +60,8 @@ interface BonemergedWeaponEntry {
 const DEFAULT_VM_FOV = 70;
 const _chamsCol1 = new THREE.Color();
 const _chamsCol2 = new THREE.Color();
+const _armsCol1 = new THREE.Color();
+const _armsCol2 = new THREE.Color();
 
 /**
  * First-person TF2 weapon viewmodel attached to a POV camera.
@@ -99,6 +121,7 @@ export class ViewmodelOverlay {
   private accent: number;
   appearance!: WeaponAppearance;
   chamsConfig?: WeaponAndProjectileChamsConfig;
+  playerChams?: PovHandsChamsConfig;
   blue = false;
   private disposed = false;
   private sharedLighting?: SharedLightingUniforms;
@@ -140,8 +163,16 @@ export class ViewmodelOverlay {
     this.viewmodelMinmode = Boolean(minmode);
   }
 
+  setAccentColor(hex: number): void {
+    this.accent = hex;
+  }
+
   setChamsConfig(cfg?: WeaponAndProjectileChamsConfig): void {
     this.chamsConfig = cfg;
+  }
+
+  setPlayerChams(cfg?: PovHandsChamsConfig): void {
+    this.playerChams = cfg;
   }
 
   private ensureArmsLoaded(armsKey: 'pov_soldier_arms' | 'pov_demo_arms'): ArmsEntry | null {
@@ -418,9 +449,43 @@ export class ViewmodelOverlay {
         this.vmOffset.set(0, 0, 0);
       }
 
+      // Apply the POV runner's Player Chams to first-person hands & sleeves
+      const armsStyleIndex = this.playerChams ? getChamsShaderIndex(this.playerChams.mode) : 0;
+      const armsChams: ResolvedChamsUniforms = {
+        enabled: armsStyleIndex > 0,
+        styleIndex: armsStyleIndex,
+        color: _armsCol1.setHex(this.playerChams?.color ?? this.accent),
+        color2: safeHexColor(this.playerChams?.color2 || DEFAULT_CHAMS_COLOR2, 0x22d3ee, _armsCol2),
+        animSpeed: this.playerChams?.animSpeed ?? DEFAULT_CHAMS_ANIM_SPEED,
+        patternScale: this.playerChams?.patternScale ?? DEFAULT_CHAMS_PATTERN_SCALE,
+      };
+      const armsOpacity = armsChams.enabled
+        ? Math.max(0.25, Math.min(1.0, this.playerChams?.opacity ?? 1.0))
+        : 1.0;
+      const armsTransparent =
+        armsChams.enabled &&
+        (armsOpacity < 0.99 ||
+          armsStyleIndex === 1 ||
+          armsStyleIndex === 5 ||
+          armsStyleIndex === 10 ||
+          armsStyleIndex === 11 ||
+          armsStyleIndex === 19);
+
       for (const m of armsEntry.materials) {
         m.uniforms.uVmFovScale.value = fovScale;
         m.uniforms.uVmOffset.value.copy(this.vmOffset);
+        if (m.uniforms.uBlue) m.uniforms.uBlue.value = this.blue ? 1.0 : 0.0;
+        applyChamsToShaderMaterial(m, armsChams, time, armsOpacity);
+        if (m.uniforms.uTintStrength) {
+          m.uniforms.uTintStrength.value = this.playerChams?.tintStrength ?? 0.28;
+        }
+        if (m.uniforms.uRimGlow) {
+          m.uniforms.uRimGlow.value = this.playerChams?.rimGlow ?? 0.72;
+        }
+        if (m.transparent !== armsTransparent) {
+          m.transparent = armsTransparent;
+          m.needsUpdate = true;
+        }
       }
 
       // Weapon skins, sheen & unusuals

@@ -236,8 +236,6 @@ export interface ViewerSettings extends WeaponAppearance, WeaponAndProjectileCha
   ghostTintStrength: number;
   /** Fresnel rim glow brightness (0.0..1.5) */
   ghostRimGlow: number;
-  /** Player model scale multiplier (0.75..2.0) */
-  ghostScale: number;
   /** Render equipped TF2 hats & misc cosmetics on player models */
   showCosmetics: boolean;
   /** Render TF2 unusual hat particle auras */
@@ -546,7 +544,6 @@ export class DualPovRenderer {
     tf2TeamSkin: 'blu',
     ghostTintStrength: 0.28,
     ghostRimGlow: 0.72,
-    ghostScale: 1.0,
     showCosmetics: true,
     showUnusuals: true,
     trailMode: 'none',
@@ -1025,7 +1022,7 @@ export class DualPovRenderer {
       mode: chamsMode,
       tintStrength: this.settings.ghostTintStrength,
       rimGlow: this.settings.ghostRimGlow,
-      scale: this.settings.ghostScale,
+      scale: 1.0,
       xray,
       secondaryColor: this.settings.ghostChamsColor2,
       animSpeed: this.settings.ghostChamsAnimSpeed,
@@ -2135,7 +2132,7 @@ export class DualPovRenderer {
       _pickTmp.copy(_pickOnRay).sub(_raycaster.ray.origin);
       if (_pickTmp.dot(_raycaster.ray.direction) < 0) continue;
 
-      const hitRadius = Math.max(26, alongRay * 0.045) * Math.max(0.85, this.settings.ghostScale);
+      const hitRadius = Math.max(26, alongRay * 0.045);
       if (distSq <= hitRadius * hitRadius && alongRay < bestRayDist) {
         bestRayDist = alongRay;
         bestSlot = i;
@@ -3348,6 +3345,19 @@ export class DualPovRenderer {
       if (shots[mid].spawnTick <= s.demoTick) lo = mid+1; else hi = mid;
     }
     const rate = slot.track.metadata.tickRate;
+    const slotColor = this.getSlotNumColor(slotIndex);
+    const { chamsMode } = this.resolveSlotModelConfig(slotIndex);
+    vm.setAccentColor(slotColor);
+    vm.setPlayerChams({
+      mode: chamsMode,
+      color: slotColor,
+      color2: this.settings.ghostChamsColor2,
+      animSpeed: this.settings.ghostChamsAnimSpeed,
+      patternScale: this.settings.ghostChamsPatternScale,
+      tintStrength: this.settings.ghostTintStrength,
+      rimGlow: this.settings.ghostRimGlow,
+      opacity: this.settings.ghostOpacity,
+    });
     vm.blue = this.settings.tf2TeamSkin === 'blu' || (this.settings.tf2TeamSkin !== 'red' && slotIndex % 2 === 0);
     vm.update(
       this.settings.viewmodel,
