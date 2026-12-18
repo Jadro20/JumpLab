@@ -31,6 +31,8 @@ import {
   ExportRangeMode,
   ExportRenderScale,
   ExportResolutionPreset,
+  MotionBlurSamples,
+  MotionBlurShutterAngle,
   resolveExportDimensions,
   runStudioExport,
   StudioExportOptions,
@@ -100,6 +102,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [customEndSec, setCustomEndSec] = useState<number>(10);
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
   const [includeAudio, setIncludeAudio] = useState<boolean>(true);
+  const [motionBlurSamples, setMotionBlurSamples] = useState<MotionBlurSamples>(1);
+  const [motionBlurShutterAngle, setMotionBlurShutterAngle] = useState<MotionBlurShutterAngle>(180);
   const [includeWatermark, setIncludeWatermark] = useState<boolean>(() =>
     loadExportWatermarkPreference(),
   );
@@ -185,6 +189,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       includeAudio: includeAudio && webCodecs.audio,
       includeLeadIn,
       includeWatermark,
+      motionBlurSamples,
+      motionBlurShutterAngle,
     };
 
     try {
@@ -487,6 +493,52 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                       <div className="text-[10px] text-zinc-400">{q.desc}</div>
                     </button>
                   ))}
+                </div>
+              </div>
+
+              {/* Render Engine 2.0 Shutter-Angle Motion Blur */}
+              <div className="grid grid-cols-2 gap-3 rounded-lg border border-zinc-800 bg-zinc-900/50 p-2.5">
+                <div className="space-y-1.5">
+                  <span className="font-semibold text-zinc-300">
+                    Motion Blur <span className="font-normal text-zinc-500">(HLAE)</span>
+                  </span>
+                  <div className="grid grid-cols-4 gap-1">
+                    {([1, 4, 8, 16] as MotionBlurSamples[]).map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        disabled={rendering}
+                        onClick={() => setMotionBlurSamples(n)}
+                        className={`rounded-md border py-1 font-mono text-[10.5px] transition ${
+                          motionBlurSamples === n
+                            ? 'border-amber-500 bg-amber-500/20 text-amber-200'
+                            : 'border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-zinc-700'
+                        }`}
+                      >
+                        {n === 1 ? 'Off' : `${n}×`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <span className="font-semibold text-zinc-300">Shutter Angle</span>
+                  <div className="grid grid-cols-4 gap-1">
+                    {([90, 180, 270, 360] as MotionBlurShutterAngle[]).map((deg) => (
+                      <button
+                        key={deg}
+                        type="button"
+                        disabled={rendering || motionBlurSamples <= 1}
+                        onClick={() => setMotionBlurShutterAngle(deg)}
+                        className={`rounded-md border py-1 font-mono text-[10.5px] transition disabled:opacity-35 ${
+                          motionBlurShutterAngle === deg
+                            ? 'border-amber-500 bg-amber-500/20 text-amber-200'
+                            : 'border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-zinc-700'
+                        }`}
+                      >
+                        {deg}°
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
 

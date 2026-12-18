@@ -108,6 +108,12 @@ import {
   TrajectoryRibbon,
 } from '../render/TrajectoryRibbon';
 import { ViewmodelOverlay, ViewmodelStyle } from '../render/ViewmodelOverlay';
+import {
+  DEFAULT_POST_PROCESS_CONFIG,
+  isPostProcessActive,
+  type PostProcessConfig,
+  PostProcessPipeline,
+} from '../render/PostProcessPipeline';
 
 export type ViewMode = 'dual-pov' | 'pov-ghost' | 'shared-world';
 export type DualLayout = 'side-by-side' | 'stacked' | 'single-a' | 'single-b';
@@ -141,6 +147,20 @@ export interface ViewerSettings extends WeaponAppearance {
   lightingExposure: number;
   /** Shadow ambient lift (0.0 .. 0.60) */
   lightingAmbientLift: number;
+  /** Render Engine 2.0: selective post-processing bloom pass (off by default) */
+  bloomEnabled: boolean;
+  /** Render Engine 2.0: bloom additive intensity (0.0 .. 2.5) */
+  bloomIntensity: number;
+  /** Render Engine 2.0: bloom luminance threshold (0.3 .. 1.5) */
+  bloomThreshold: number;
+  /** Render Engine 2.0: cinematic Depth of Field pass (off by default) */
+  dofEnabled: boolean;
+  /** Render Engine 2.0: DoF focus distance in world units (50 .. 4000) */
+  dofFocusDistance: number;
+  /** Render Engine 2.0: DoF aperture / bokeh blur strength (0.0 .. 2.0) */
+  dofAperture: number;
+  /** Render Engine 2.0: auto-focus DoF onto active target runner */
+  dofAutoFocus: boolean;
   soundMuted: boolean;
   soundVolume: number;
   audioMix: AudioMix;
@@ -425,6 +445,10 @@ export class DualPovRenderer {
   private offlineSavedMuted: boolean | null = null;
   private resolutionLockOverride: { width: number; height: number; pixelRatio: number } | null =
     null;
+  // Render Engine 2.0 lazy post-processing pipeline (null until Bloom, DoF, or Motion Blur is enabled)
+  private postProcess: PostProcessPipeline | null = null;
+  private postProcessOverride: Partial<PostProcessConfig> | null = null;
+  private suppressAudioForSubframe = false;
   private checkpointSplits: CheckpointSplitRow[] = [];
   private readonly darkBg = new THREE.Color(0x111318);
 
@@ -448,6 +472,13 @@ export class DualPovRenderer {
     atmosphericFog: false,
     lightingExposure: 1.0,
     lightingAmbientLift: 0.08,
+    bloomEnabled: DEFAULT_POST_PROCESS_CONFIG.bloomEnabled,
+    bloomIntensity: DEFAULT_POST_PROCESS_CONFIG.bloomIntensity,
+    bloomThreshold: DEFAULT_POST_PROCESS_CONFIG.bloomThreshold,
+    dofEnabled: DEFAULT_POST_PROCESS_CONFIG.dofEnabled,
+    dofFocusDistance: DEFAULT_POST_PROCESS_CONFIG.dofFocusDistance,
+    dofAperture: DEFAULT_POST_PROCESS_CONFIG.dofAperture,
+    dofAutoFocus: DEFAULT_POST_PROCESS_CONFIG.dofAutoFocus,
     soundMuted: false,
     soundVolume: DEFAULT_MASTER_VOLUME,
     audioMix: DEFAULT_AUDIO,
@@ -1012,6 +1043,8 @@ export class DualPovRenderer {
   private onWebGLContextLost = (e: Event) => {
     e.preventDefault();
     this.contextLost = true;
+    this.postProcess?.disposeSceneTargets();
+    this.postProcess?.disposeMotionBlurTargets();
     this.keysDown.clear();
     this.draggingChase = false;
     if (this.pointerLocked) {
@@ -1467,9 +1500,135 @@ export class DualPovRenderer {
   }
 
   /**
+   * Render Engine 2.0: HLAE-style multi-subframe shutter-angle motion blur accumulator for offline renders.
+   * Advances the clock by exact `dt` per frame and fires audio exactly once across the real frame interval
+   * while accumulating `samples` evenly spaced visual subframes across the shutter window.
+   */
+  stepOfflineFrameWithMotionBlur(
+    dt: number,
+    elapsedSec: number,
+    audioTimeSec: number | null,
+    samples: number,
+    shutterAngleDeg: number,
+  ): void {
+    if (this.contextLost || this.disposed) {
+      throw new Error('Rendering stopped because the graphics context was lost.');
+    }
+    const clampedSamples = Math.max(1, Math.min(32, Math.round(samples)));
+    if (clampedSamples <= 1 || dt <= 0) {
+      this.stepOfflineFrame(dt, elapsedSec, audioTimeSec);
+      return;
+    }
+
+    const pp = this.ensurePostProcess();
+    const bufW = this.canvas.width;
+    const bufH = this.canvas.height;
+    const shutterFrac = Math.max(0.05, Math.min(1.0, shutterAngleDeg / 360));
+    const shutterDt = dt * shutterFrac;
+    const startTick = this.clock.relativeTick;
+    const startSpeed = this.clock.speed;
+    const startReverse = this.clock.reverse;
+    const tickRate = this.clock.tickRate;
+    const sign = startReverse ? -1 : 1;
+    const shutterTickSpan = shutterDt * tickRate * startSpeed * sign;
+    const minTick = this.clock.minRelativeTick;
+    const maxTick = this.clock.maxRelativeTick;
+
+    // Save prevDemoTick so audio sees the exact single-frame interval [startTick, startTick + dt*tickRate*speed]
+    const savedPrevTicks = this.slots.map((s) => s.prevDemoTick);
+
+    pp.beginMotionBlurFrame(this.renderer, bufW, bufH);
+    this.suppressAudioForSubframe = true;
+    try {
+      for (let k = 0; k < clampedSamples; k++) {
+        const frac = (k + 0.5) / clampedSamples;
+        const subTick = Math.max(minTick, Math.min(maxTick, startTick + shutterTickSpan * frac));
+        this.clock.relativeTick = subTick;
+        this.elapsedSeconds = elapsedSec + shutterDt * frac;
+        this.renderFrame(shutterDt / clampedSamples);
+        pp.accumulateMotionBlurSubframe(this.renderer, k, clampedSamples);
+      }
+    } finally {
+      this.suppressAudioForSubframe = false;
+    }
+
+    this.renderer.getSize(_sizeVec);
+    pp.presentMotionBlurFrame(this.renderer, Math.floor(_sizeVec.x), Math.floor(_sizeVec.y));
+
+    // Commit exact frame clock advance and trigger audio once for the full frame interval
+    this.clock.relativeTick = startTick;
+    for (let i = 0; i < this.slots.length; i++) {
+      this.slots[i].prevDemoTick = savedPrevTicks[i];
+    }
+    this.elapsedSeconds = elapsedSec;
+    this.clock.advance(dt);
+    if (audioTimeSec !== null) {
+      this.sound.setOfflineCaptureTime(audioTimeSec);
+    }
+    this.triggerSoundsForFrame();
+  }
+
+  /** Gets effective Render Engine 2.0 post-processing config (with any active shot override). */
+  getPostProcessConfig(): PostProcessConfig {
+    const base: PostProcessConfig = {
+      bloomEnabled: this.settings.bloomEnabled,
+      bloomIntensity: this.settings.bloomIntensity,
+      bloomThreshold: this.settings.bloomThreshold,
+      dofEnabled: this.settings.dofEnabled,
+      dofFocusDistance: this.settings.dofFocusDistance,
+      dofAperture: this.settings.dofAperture,
+      dofAutoFocus: this.settings.dofAutoFocus,
+    };
+    return this.postProcessOverride ? { ...base, ...this.postProcessOverride } : base;
+  }
+
+  /** Temporarily overrides post-FX during Movie Sequencer shot preview/export without saving. */
+  setPostProcessOverride(override: Partial<PostProcessConfig> | null): void {
+    this.postProcessOverride = override;
+  }
+
+  private ensurePostProcess(): PostProcessPipeline {
+    if (!this.postProcess) {
+      this.postProcess = new PostProcessPipeline();
+    }
+    return this.postProcess;
+  }
+
+  private computeAutoFocusDistance(cam: THREE.PerspectiveCamera, targetSlotIdx: number): number | undefined {
+    const cfg = this.getPostProcessConfig();
+    if (!cfg.dofEnabled || !cfg.dofAutoFocus) return undefined;
+    if (targetSlotIdx >= 0) {
+      const slot = this.slots[targetSlotIdx];
+      if (slot?.sample.valid) {
+        const s = slot.sample;
+        sourceToThree(s.originX, s.originY, s.originZ + ((s.flags & 2) !== 0 ? 32 : 44), _chaseTarget);
+        return Math.max(40, cam.position.distanceTo(_chaseTarget));
+      }
+    }
+    return undefined;
+  }
+
+  private renderSceneWithPostProcess(
+    cam: THREE.PerspectiveCamera,
+    rect: { x: number; y: number; w: number; h: number },
+    focusSlotIdx = -1,
+  ): void {
+    const cfg = this.getPostProcessConfig();
+    if (!isPostProcessActive(cfg)) {
+      this.renderer.setViewport(rect.x, rect.y, rect.w, rect.h);
+      this.renderer.setScissor(rect.x, rect.y, rect.w, rect.h);
+      this.renderer.render(this.scene, cam);
+      return;
+    }
+    const focusDist = this.computeAutoFocusDistance(cam, focusSlotIdx);
+    this.ensurePostProcess().renderPass(this.renderer, this.scene, cam, rect, cfg, focusDist);
+  }
+
+  /**
    * Restores the live viewport, pixel ratio, audio mute state, and RAF playback loop.
    */
   endOfflineRender(): void {
+    this.postProcess?.disposeMotionBlurTargets();
     this.offlineExportActive = false;
     this.resolutionLockOverride = null;
     if (this.offlineSavedMuted !== null) {
@@ -2589,7 +2748,9 @@ export class DualPovRenderer {
       this.renderDualPovMode(dt, fullW, fullH, badges);
     }
 
-    this.triggerSoundsForFrame();
+    if (!this.suppressAudioForSubframe) {
+      this.triggerSoundsForFrame();
+    }
     this.latestBadges = badges;
     if (this.badgeFrameListener) {
       this.badgeFrameListener(this.settings.showNametags ? badges : []);
@@ -2747,9 +2908,20 @@ export class DualPovRenderer {
     }
     this.vmA.root.visible = valid && this.settings.viewmodel !== 'hidden';
 
-    this.renderer.setViewport(rect.x, rect.y, rect.w, rect.h);
-    this.renderer.setScissor(rect.x, rect.y, rect.w, rect.h);
-    this.renderer.render(this.scene, this.cameraA);
+    // For POV + Ghost DoF auto-focus, lock onto closest visible opponent ghost (or fall back to manual slider)
+    let povFocusSlot = -1;
+    let bestDist = Infinity;
+    for (let i = 0; i < this.slots.length; i++) {
+      if (i === povIdx || !this.slots[i].sample.valid) continue;
+      const s = this.slots[i].sample;
+      sourceToThree(s.originX, s.originY, s.originZ + 44, _chaseTarget);
+      const d = this.cameraA.position.distanceTo(_chaseTarget);
+      if (d < bestDist) {
+        bestDist = d;
+        povFocusSlot = i;
+      }
+    }
+    this.renderSceneWithPostProcess(this.cameraA, rect, povFocusSlot);
 
     if (valid) {
       this.projectBadges(this.cameraA, rect, fullH, povIdx, 'full', badges);
@@ -3079,9 +3251,11 @@ export class DualPovRenderer {
         slot.proj.group.visible;
     }
 
-    this.renderer.setViewport(0, 0, fullW, fullH);
-    this.renderer.setScissor(0, 0, fullW, fullH);
-    this.renderer.render(this.scene, this.worldCamera);
+    const sharedFocusSlot =
+      this.settings.sharedCameraMode === 'drone' || this.settings.sharedCameraMode === 'chase'
+        ? primarySharedIdx
+        : this.getEffectiveRefSlot();
+    this.renderSceneWithPostProcess(this.worldCamera, rect, sharedFocusSlot);
 
     this.projectBadges(this.worldCamera, rect, fullH, -1, 'full', badges);
   }
@@ -3171,9 +3345,7 @@ export class DualPovRenderer {
     cam.aspect = rect.w / rect.h;
     cam.updateProjectionMatrix();
 
-    this.renderer.setViewport(rect.x, rect.y, rect.w, rect.h);
-    this.renderer.setScissor(rect.x, rect.y, rect.w, rect.h);
-    this.renderer.render(this.scene, cam);
+    this.renderSceneWithPostProcess(cam, rect, -1);
 
     if (valid && showOpponents) {
       this.projectBadges(cam, rect, fullH, slotIdx, pane, badges);
@@ -3306,6 +3478,8 @@ export class DualPovRenderer {
     }
     this.vmA.dispose();
     this.vmB.dispose();
+    this.postProcess?.dispose();
+    this.postProcess = null;
     this.sound.dispose();
     this.renderer.dispose();
   }

@@ -95,6 +95,22 @@ export function loadSavedViewerSettings(): Partial<ViewerSettings> {
     if (typeof parsed.lightingAmbientLift === 'number') {
       out.lightingAmbientLift = Math.max(0, Math.min(0.6, parsed.lightingAmbientLift));
     }
+    // Render Engine 2.0 Post-Processing preferences
+    if (typeof parsed.bloomEnabled === 'boolean') out.bloomEnabled = parsed.bloomEnabled;
+    if (typeof parsed.bloomIntensity === 'number' && Number.isFinite(parsed.bloomIntensity)) {
+      out.bloomIntensity = Math.max(0, Math.min(2.5, parsed.bloomIntensity));
+    }
+    if (typeof parsed.bloomThreshold === 'number' && Number.isFinite(parsed.bloomThreshold)) {
+      out.bloomThreshold = Math.max(0.3, Math.min(1.5, parsed.bloomThreshold));
+    }
+    if (typeof parsed.dofEnabled === 'boolean') out.dofEnabled = parsed.dofEnabled;
+    if (typeof parsed.dofFocusDistance === 'number' && Number.isFinite(parsed.dofFocusDistance)) {
+      out.dofFocusDistance = Math.max(50, Math.min(4000, parsed.dofFocusDistance));
+    }
+    if (typeof parsed.dofAperture === 'number' && Number.isFinite(parsed.dofAperture)) {
+      out.dofAperture = Math.max(0, Math.min(2.0, parsed.dofAperture));
+    }
+    if (typeof parsed.dofAutoFocus === 'boolean') out.dofAutoFocus = parsed.dofAutoFocus;
     if (parsed.audioMix) out.audioMix = readAudioMix(parsed.audioMix);
     if (typeof parsed.soundMuted === 'boolean') out.soundMuted = parsed.soundMuted;
     if (typeof parsed.soundVolume === 'number' && Number.isFinite(parsed.soundVolume)) {

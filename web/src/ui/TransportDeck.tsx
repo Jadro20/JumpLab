@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
+  Clapperboard,
   Crosshair,
   Flag,
   Pause,
@@ -56,6 +57,8 @@ interface TransportDeckProps {
   slotMetas: (RunMetadata | null)[];
   syncLabOpen: boolean;
   onToggleSyncLab: () => void;
+  sequencerOpen?: boolean;
+  onToggleSequencer?: () => void;
   selectedSyncSlot: number | null;
   lockedSyncSlots: number[];
   syncAnchorOffsets: number[];
@@ -102,6 +105,8 @@ export const TransportDeck: React.FC<TransportDeckProps> = ({
   slotMetas,
   syncLabOpen,
   onToggleSyncLab,
+  sequencerOpen,
+  onToggleSequencer,
   selectedSyncSlot,
   lockedSyncSlots,
   syncAnchorOffsets,
@@ -567,6 +572,24 @@ export const TransportDeck: React.FC<TransportDeckProps> = ({
                 )}
               </button>
             </>
+          )}
+
+          {/* Movie Sequencer Toggle */}
+          {onToggleSequencer && (
+            <button
+              type="button"
+              data-sequencer-toggle="true"
+              title="Open Multi-Shot Movie Sequencer & Auto-Highlight Reel"
+              onClick={onToggleSequencer}
+              className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded border px-1.5 py-1 text-[11px] font-semibold transition ${
+                sequencerOpen
+                  ? 'border-amber-400 bg-amber-500/25 text-amber-100 shadow-[0_0_10px_rgba(245,158,11,0.25)]'
+                  : 'border-zinc-700 bg-zinc-900 text-zinc-300 hover:border-amber-500/50 hover:bg-zinc-800 hover:text-amber-200'
+              }`}
+            >
+              <Clapperboard className="h-3.5 w-3.5" />
+              <span>Sequencer</span>
+            </button>
           )}
 
           {/* Reset Sync Offsets */}
