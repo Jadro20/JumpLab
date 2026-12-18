@@ -766,3 +766,243 @@ button.library-row:hover, .library-all:hover { background: #22242b; }
 @media (prefers-reduced-motion: reduce) {
   .update-beacon { animation: none; }
 }
+
+/* === Tempus Browser Power-Ups (Recent WRs + Top-N Staging) === */
+.tempus-wr-panel {
+  overflow: hidden;
+  border-radius: 8px;
+  border: 1px solid #f59e0b38;
+  background:
+    radial-gradient(ellipse at top left, #f59e0b14, transparent 52%),
+    #18181be6;
+}
+.tempus-wr-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid #27272a;
+  background: #141417cc;
+}
+.tempus-wr-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #fde68a;
+  transition: color .15s ease;
+}
+.tempus-wr-toggle:hover { color: #fef3c7; }
+.tempus-wr-beacon {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #f59e0b;
+  box-shadow: 0 0 8px #f59e0baa;
+  animation: tempusWrPulse 2.2s ease-in-out infinite;
+}
+@keyframes tempusWrPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.85); }
+}
+.tempus-wr-count {
+  border-radius: 999px;
+  background: #f59e0b22;
+  border: 1px solid #f59e0b44;
+  padding: 0 6px;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 600;
+  color: #fbbf24;
+}
+.tempus-wr-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.tempus-wr-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 6px;
+  border: 1px solid #27272a;
+  background: #09090b99;
+  padding: 2px;
+}
+.tempus-wr-pill {
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #a1a1aa;
+  transition: background .12s ease, color .12s ease;
+}
+.tempus-wr-pill:hover { color: #f4f4f5; }
+.tempus-wr-pill.is-active {
+  background: #f59e0b;
+  color: #09090b;
+}
+.tempus-wr-refresh {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  border: 1px solid #3f3f46;
+  background: #18181b;
+  color: #d4d4d8;
+  transition: background .12s ease, border-color .12s ease;
+}
+.tempus-wr-refresh:hover:not(:disabled) {
+  background: #27272a;
+  border-color: #f59e0b66;
+  color: #fbbf24;
+}
+.tempus-wr-refresh:disabled { opacity: 0.45; }
+.tempus-wr-notice {
+  border-bottom: 1px solid #27272a;
+  background: #f59e0b14;
+  padding: 4px 12px;
+  font-size: 11px;
+  color: #fde68a;
+}
+.tempus-wr-list {
+  max-height: 168px;
+  overflow-y: auto;
+}
+.tempus-wr-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  font-size: 11.5px;
+  border-top: 1px solid #27272a88;
+  transition: background .12s ease;
+}
+.tempus-wr-row:first-child { border-top: 0; }
+.tempus-wr-row:hover { background: #27272a70; }
+.tempus-wr-zone {
+  flex-shrink: 0;
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+.tempus-wr-zone.is-map {
+  background: #f59e0b22;
+  color: #fbbf24;
+  border: 1px solid #f59e0b44;
+}
+.tempus-wr-zone.is-course {
+  background: #38bdf822;
+  color: #7dd3fc;
+  border: 1px solid #38bdf844;
+}
+.tempus-wr-zone.is-bonus {
+  background: #a78bfa22;
+  color: #c4b5fd;
+  border: 1px solid #a78bfa44;
+}
+.tempus-wr-class {
+  flex-shrink: 0;
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-size: 9.5px;
+  font-weight: 600;
+}
+.tempus-wr-class.is-soldier {
+  background: #78350f66;
+  color: #fed7aa;
+}
+.tempus-wr-class.is-demo {
+  background: #3f3f4688;
+  color: #e4e4e7;
+}
+.tempus-wr-action,
+.tempus-wr-stage {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border-radius: 4px;
+  padding: 2px 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  transition: background .12s ease, border-color .12s ease, color .12s ease;
+}
+.tempus-wr-action {
+  border: 1px solid #3f3f46;
+  background: #18181b;
+  color: #d4d4d8;
+}
+.tempus-wr-action:hover {
+  border-color: #f59e0b66;
+  background: #27272a;
+  color: #fde68a;
+}
+.tempus-wr-stage {
+  border: 1px solid #f59e0b55;
+  background: #f59e0b22;
+  color: #fcd34d;
+}
+.tempus-wr-stage:hover:not(:disabled) {
+  background: #f59e0b;
+  color: #09090b;
+}
+.tempus-wr-stage.is-staged {
+  border-color: #10b98155;
+  background: #10b98122;
+  color: #6ee7b7;
+}
+.tempus-wr-stage:disabled { opacity: 0.45; }
+
+.tempus-top-stage-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border-radius: 6px;
+  border: 1px solid #f59e0b44;
+  background: #18181bcc;
+  padding: 2px 4px 2px 6px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.tempus-top-stage-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background: #f59e0b1f;
+  padding: 1px 6px;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  color: #fcd34d;
+  transition: background .12s ease, color .12s ease, border-color .12s ease;
+}
+.tempus-top-stage-btn:hover:not(:disabled) {
+  background: #f59e0b;
+  color: #09090b;
+}
+.tempus-top-stage-btn:disabled { opacity: 0.4; }
+.tempus-top-stage-note {
+  border-bottom: 1px solid #27272a;
+  background: #f59e0b12;
+  padding: 4px 12px;
+  font-size: 11px;
+  color: #fde68a;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tempus-wr-beacon { animation: none; }
+}
