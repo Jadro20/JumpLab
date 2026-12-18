@@ -226,7 +226,7 @@ export class SoundEngine {
       const at = voices.indexOf(voice);
       if (at >= 0) voices.splice(at,1);
     };
-    source.start(t, 0, length);
+    source.start(t, 0, wallLength);
   }
 
   getRecordingAudioTrack(): MediaStreamTrack | null {

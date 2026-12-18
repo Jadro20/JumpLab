@@ -95,25 +95,35 @@ export function replayCues(track: RunTrack): ReplayCue[] {
       x: proj.detX, y: proj.detZ, z: -proj.detY });
   }
   // Emit hitscan shotgun launch cues when ammoClip decrements while holding a shotgun
-  const n = track.ticks.length;
-  for (let i = 1; i < n; i++) {
-    const wid = track.activeWeaponId[i];
-    if (wid !== WEAPON_SHOTGUN && wid !== WEAPON_RESERVE_SHOOTER && wid !== WEAPON_PANIC_ATTACK) {
-      continue;
-    }
-    if (track.activeWeaponId[i - 1] === wid && track.ammoClip[i] < track.ammoClip[i - 1]) {
-      const tick = track.ticks[i];
-      cues.push({
-        kind: 'launch',
-        projKind: 0,
-        original: false,
-        variant: Math.abs(tick) % 3,
-        weaponId: wid,
-        tick,
-        x: track.originX[i],
-        y: track.originZ[i] + track.viewOffsetZ[i],
-        z: -track.originY[i],
-      });
+  if (
+    track.ticks &&
+    track.activeWeaponId &&
+    track.ammoClip &&
+    track.originX &&
+    track.originY &&
+    track.originZ &&
+    track.viewOffsetZ
+  ) {
+    const n = track.ticks.length;
+    for (let i = 1; i < n; i++) {
+      const wid = track.activeWeaponId[i];
+      if (wid !== WEAPON_SHOTGUN && wid !== WEAPON_RESERVE_SHOOTER && wid !== WEAPON_PANIC_ATTACK) {
+        continue;
+      }
+      if (track.activeWeaponId[i - 1] === wid && track.ammoClip[i] < track.ammoClip[i - 1]) {
+        const tick = track.ticks[i];
+        cues.push({
+          kind: 'launch',
+          projKind: 0,
+          original: false,
+          variant: Math.abs(tick) % 3,
+          weaponId: wid,
+          tick,
+          x: track.originX[i],
+          y: track.originZ[i] + track.viewOffsetZ[i],
+          z: -track.originY[i],
+        });
+      }
     }
   }
   cues.sort((a,b) => a.tick - b.tick);
