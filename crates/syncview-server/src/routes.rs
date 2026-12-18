@@ -1,4 +1,5 @@
 use crate::state::AppState;
+use crate::update::{check_for_updates, UpdateInfo};
 use async_stream::stream;
 use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
 use axum::http::{header, StatusCode};
@@ -32,6 +33,7 @@ use tracing::{error, info};
 pub fn api_router(state: AppState) -> Router {
     Router::new()
         .route("/api/health", get(health))
+        .route("/api/update", get(get_update_info))
         .route("/api/config", get(get_config).patch(patch_config))
         .route("/api/cache", delete(clear_cache))
         .route("/api/runs", get(list_cached_runs))
@@ -79,6 +81,46 @@ async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
         port: state.port,
         steam_tf2_detected: cfg.steam_tf2_path.is_some(),
     })
+}
+
+#[derive(Deserialize)]
+struct UpdateQuery {
+    force: Option<u8>,
+}
+
+async fn get_update_info(
+    State(state): State<AppState>,
+    Query(q): Query<UpdateQuery>,
+) -> Json<UpdateInfo> {
+    let force = q.force.unwrap_or(0) != 0;
+    let (cache_dir, enabled) = {
+        let cfg = state.config.read().await;
+        (cfg.cache_dir.clone(), cfg.check_updates)
+    };
+    if !force && !enabled {
+        return Json(UpdateInfo {
+            current_version: crate::update::CURRENT_VERSION.to_string(),
+            latest_version: None,
+            update_available: false,
+            release_name: None,
+            release_url: "https://github.com/Jadro20/JumpLab/releases/latest".to_string(),
+            download_url: None,
+            asset_name: None,
+            asset_size_bytes: None,
+            published_at: None,
+            highlights: Vec::new(),
+            checked_at: None,
+            status: "disabled".to_string(),
+        });
+    }
+    if !force {
+        if let Some(cached) = state.update_info.read().await.clone() {
+            return Json(cached);
+        }
+    }
+    let info = check_for_updates(&cache_dir, force).await;
+    *state.update_info.write().await = Some(info.clone());
+    Json(info)
 }
 
 #[derive(Serialize)]

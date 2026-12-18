@@ -32,9 +32,11 @@ import {
 import { SLOT_CSS_HEX } from './render/GhostPlayer';
 import {
   fetchRunTrack,
+  fetchUpdateInfo,
   prepareMap,
   prepareTempusRun,
   SseProgressEvent,
+  type UpdateInfo,
   uploadLocalBspFile,
 } from './ui/api';
 import { BookmarksModal } from './ui/BookmarksModal';
@@ -63,6 +65,12 @@ import { AudioSettings } from './ui/AudioSettings';
 import { SettingsModal } from './ui/SettingsModal';
 import { ShortcutsModal } from './ui/ShortcutsModal';
 import { TransportDeck } from './ui/TransportDeck';
+import {
+  getDismissedUpdateVersion,
+  setDismissedUpdateVersion,
+  UpdateDetailsModal,
+  UpdateToastPopup,
+} from './ui/UpdateNotifier';
 
 export const DEFAULT_VIEWER_SETTINGS: ViewerSettings = {
   viewMode: 'dual-pov',
@@ -223,6 +231,63 @@ export const App: React.FC = () => {
   const [recordingSec, setRecordingSec] = useState(0);
   const [toastInfo, setToastInfo] = useState<string | null>(null);
   const [busyStatus, setBusyStatus] = useState<{ message: string; percent?: number } | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [updateBusy, setUpdateBusy] = useState(false);
+  const [dismissedUpdateVer, setDismissedUpdateVer] = useState<string | null>(() =>
+    getDismissedUpdateVersion(),
+  );
+  const [updatePopupSnoozed, setUpdatePopupSnoozed] = useState(false);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetchUpdateInfo(false)
+      .then((info) => {
+        if (active) setUpdateInfo(info);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleCheckUpdates = useCallback(async () => {
+    setUpdateBusy(true);
+    try {
+      const info = await fetchUpdateInfo(true);
+      setUpdateInfo(info);
+      if (info.updateAvailable && info.latestVersion) {
+        setDismissedUpdateVersion(null);
+        setDismissedUpdateVer(null);
+        setUpdatePopupSnoozed(false);
+        setUpdateModalOpen(true);
+      } else if (info.status === 'offline') {
+        setToastInfo('Could not reach GitHub Releases (offline or rate-limited).');
+      } else {
+        setToastInfo(`JumpLab v${info.currentVersion} is up to date!`);
+      }
+    } catch {
+      setToastInfo('Could not check for updates right now.');
+    } finally {
+      setUpdateBusy(false);
+    }
+  }, []);
+
+  const handleDismissUpdate = useCallback(() => {
+    const ver = updateInfo?.latestVersion ?? null;
+    if (ver) {
+      setDismissedUpdateVersion(ver);
+      setDismissedUpdateVer(ver);
+    }
+    setUpdatePopupSnoozed(true);
+  }, [updateInfo]);
+
+  const showUpdateNotice = Boolean(
+    updateInfo?.updateAvailable &&
+      updateInfo.latestVersion &&
+      dismissedUpdateVer !== updateInfo.latestVersion,
+  );
+  const activeUpdateNotice = showUpdateNotice ? updateInfo : null;
   const [toastError, setToastError] = useState<string | null>(null);
 
   // Ensure full-backdrop modals always dismiss docked side drawers cleanly
@@ -1440,6 +1505,10 @@ export const App: React.FC = () => {
       }
       slotMetas={slotMetas}
       refSlot={activeRefSlot}
+      updateInfo={updateInfo}
+      updateBusy={updateBusy}
+      onCheckUpdates={handleCheckUpdates}
+      onOpenUpdateDetails={() => setUpdateModalOpen(true)}
     />
   );
 
@@ -1458,6 +1527,8 @@ export const App: React.FC = () => {
         onExport={handleExportButtonClick} recording={isRecording} recordingSec={recordingSec}
         hasRuns={hasRuns} mapName={hud?.mapName} fps={hud?.fps}
         hideHud={hideHud} toggleHud={() => setHideHud(prev => !prev)}
+        updateInfo={activeUpdateNotice}
+        onOpenUpdateDetails={() => setUpdateModalOpen(true)}
       />
 
       {/* Size the WebGL parent, crosshairs and both HUD layers together when docking. */}
@@ -1748,11 +1819,28 @@ export const App: React.FC = () => {
                 {!hud?.mapName && <RunLibrary onLoad={(tab, search) => setLoader({tab,search})}
                   onCompare={compareCachedPair} mode={viewerSettings.viewMode}
                   onMode={viewMode => updateViewerSettings({viewMode})}
-                  onPlay={handleLoadCachedRun} busy={Boolean(busyStatus)} refresh={settingsOpen || loaderOpen}/>}
+                  onPlay={handleLoadCachedRun} busy={Boolean(busyStatus)} refresh={settingsOpen || loaderOpen}
+                  updateInfo={activeUpdateNotice}
+                  onOpenUpdateDetails={() => setUpdateModalOpen(true)}
+                  onDismissUpdate={handleDismissUpdate}/>}
                 {hasToast && <div className="absolute inset-x-0 bottom-5 z-20 flex flex-col items-center gap-2 px-4">
                   {toastStackNode}
                 </div>}
               </>}
+
+              {activeUpdateNotice &&
+                hasRuns &&
+                !hideHud &&
+                !isRecording &&
+                !updatePopupSnoozed &&
+                !updateModalOpen && (
+                  <UpdateToastPopup
+                    info={activeUpdateNotice}
+                    onDetails={() => setUpdateModalOpen(true)}
+                    onSnooze={() => setUpdatePopupSnoozed(true)}
+                    onDismiss={handleDismissUpdate}
+                  />
+                )}
             </div>
 
           </div>
@@ -1909,6 +1997,12 @@ export const App: React.FC = () => {
         onExportComplete={handleStudioExportComplete}
       />
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <UpdateDetailsModal
+        open={updateModalOpen}
+        info={updateInfo}
+        onClose={() => setUpdateModalOpen(false)}
+        onDismiss={handleDismissUpdate}
+      />
     </div>
   );
 };

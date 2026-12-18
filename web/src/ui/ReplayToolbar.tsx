@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   BarChart3, Bookmark, ChevronDown, ChevronRight, Circle, Columns2, Crosshair,
-  FolderOpen, Ghost, Globe, HelpCircle, Layers, Settings, Video, Volume2, VolumeX,
+  FolderOpen, Ghost, Globe, HelpCircle, Layers, Settings, Sparkles, Video, Volume2, VolumeX,
 } from 'lucide-react';
+import type { UpdateInfo } from './api';
 import type { ViewerSettings } from '../modes/DualPovRenderer';
 import {
   modeImpliesXRay,
@@ -34,6 +35,8 @@ interface Props {
   fps?: number;
   hideHud: boolean;
   toggleHud: () => void;
+  updateInfo?: UpdateInfo | null;
+  onOpenUpdateDetails?: () => void;
 }
 
 export const replayModes = [
@@ -181,6 +184,18 @@ export function ReplayToolbar(props: Props) {
       {recording ? <><Circle size={12} fill="currentColor"/> REC {formatRunTime(props.recordingSec).slice(0,4)}</> :
         <><Video size={16}/><span>Export</span></>}
     </button>}
+    {props.updateInfo?.updateAvailable && props.updateInfo.latestVersion && !recording && props.onOpenUpdateDetails && (
+      <button
+        type="button"
+        className="toolbar-button toolbar-update-pill"
+        aria-label={`Update available: JumpLab v${props.updateInfo.latestVersion}`}
+        title={`JumpLab v${props.updateInfo.latestVersion} is available — click to view changes & download`}
+        onClick={props.onOpenUpdateDetails}
+      >
+        <Sparkles size={14} />
+        <span>v{props.updateInfo.latestVersion}</span>
+      </button>
+    )}
     <button className="toolbar-button" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts"
       aria-expanded={props.shortcutsOpen} onClick={props.onShortcuts}><HelpCircle size={16}/></button>
     <button className="toolbar-button" title="Settings" aria-label="Settings" aria-expanded={props.settingsOpen}

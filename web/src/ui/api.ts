@@ -15,6 +15,22 @@ export interface AppConfig {
   cacheDir: string;
   tempusPlayerId: number | null;
   tempusPlayerName: string | null;
+  checkUpdates?: boolean;
+}
+
+export interface UpdateInfo {
+  currentVersion: string;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+  releaseName: string | null;
+  releaseUrl: string;
+  downloadUrl: string | null;
+  assetName: string | null;
+  assetSizeBytes: number | null;
+  publishedAt: string | null;
+  highlights: string[];
+  checkedAt: number | null;
+  status: 'update-available' | 'up-to-date' | 'offline' | 'disabled' | string;
 }
 
 export interface CacheStats {
@@ -224,6 +240,7 @@ export async function patchConfig(patch: {
   cacheDir?: string;
   tempusPlayerId?: number | null;
   tempusPlayerName?: string | null;
+  checkUpdates?: boolean;
 }): Promise<ConfigResponse> {
   const resp = await fetch('/api/config', {
     method: 'PATCH',
@@ -377,6 +394,12 @@ export async function fetchTempusPlayerInfo(playerId: number): Promise<TempusPla
   const resp = await fetch(`/api/tempus/players/id/${playerId}/info`);
   if (!resp.ok) throw new Error(`Tempus player #${playerId} not found`);
   return (await resp.json()) as TempusPlayerInfo;
+}
+
+export async function fetchUpdateInfo(force = false): Promise<UpdateInfo> {
+  const resp = await fetch(force ? '/api/update?force=1' : '/api/update');
+  if (!resp.ok) throw new Error(`Failed checking updates (${resp.status})`);
+  return (await resp.json()) as UpdateInfo;
 }
 
 export async function searchTempusPlayersAndMaps(query: string): Promise<TempusSearchResponse> {

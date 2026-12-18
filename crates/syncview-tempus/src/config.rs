@@ -10,6 +10,10 @@ pub const DEFAULT_FASTDL_MIRRORS: &[&str] = &[
     "https://fastdl.serveme.tf/maps",
 ];
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppConfig {
@@ -20,6 +24,8 @@ pub struct AppConfig {
     pub tempus_player_id: Option<u64>,
     #[serde(default)]
     pub tempus_player_name: Option<String>,
+    #[serde(default = "default_true")]
+    pub check_updates: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -30,6 +36,7 @@ pub struct AppConfigPatch {
     pub cache_dir: Option<PathBuf>,
     pub tempus_player_id: Option<Option<u64>>,
     pub tempus_player_name: Option<Option<String>>,
+    pub check_updates: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -51,6 +58,7 @@ impl Default for AppConfig {
             cache_dir: base.join("cache"),
             tempus_player_id: None,
             tempus_player_name: None,
+            check_updates: true,
         }
     }
 }
@@ -148,6 +156,9 @@ impl AppConfig {
         }
         if let Some(pname) = patch.tempus_player_name {
             self.tempus_player_name = pname;
+        }
+        if let Some(check) = patch.check_updates {
+            self.check_updates = check;
         }
     }
 

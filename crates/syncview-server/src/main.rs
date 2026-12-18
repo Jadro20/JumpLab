@@ -2,6 +2,7 @@ mod embedded;
 mod items_game;
 mod routes;
 mod state;
+mod update;
 
 use axum::http::{header, HeaderValue, Method};
 use axum::Router;
@@ -207,6 +208,7 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
+    let update_state = app_state.clone();
     let app = Router::new()
         .merge(routes::api_router(app_state))
         .fallback(embedded::fallback_handler)
@@ -232,6 +234,26 @@ async fn main() -> anyhow::Result<()> {
     println!("============================================================");
     println!();
     info!("JumpLab Local Server listening on {url} (Press Ctrl+C to stop)");
+
+    // Warm the GitHub release update check in the background (non-blocking, 6h disk cache).
+    tokio::spawn(async move {
+        let (cache_dir, enabled) = {
+            let cfg = update_state.config.read().await;
+            (cfg.cache_dir.clone(), cfg.check_updates)
+        };
+        if !enabled {
+            return;
+        }
+        let info = update::check_for_updates(&cache_dir, false).await;
+        if info.update_available {
+            println!(
+                "  Update:   JumpLab v{} is available! ({})",
+                info.latest_version.as_deref().unwrap_or(""),
+                info.release_url
+            );
+        }
+        *update_state.update_info.write().await = Some(info);
+    });
 
     // In release / embedded single-binary mode, wait until the local server is accepting
     // requests and then open the user's default browser reliably (including Microsoft Edge).

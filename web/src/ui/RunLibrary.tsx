@@ -4,8 +4,9 @@ import { replayModes } from './ReplayToolbar';
 import { MAX_RUN_SLOTS } from '../engine/MasterClock';
 import type { RunMetadata } from '../engine/RunTrack';
 import type { LoaderTab } from './RunLoaderModal';
-import { listCachedRuns } from './api';
+import { listCachedRuns, type UpdateInfo } from './api';
 import { formatRunTime } from './JumpHud';
+import { UpdateMenuBanner } from './UpdateNotifier';
 
 // A static course diagram, drawn once at display resolution, even while the replay clock ticks.
 function CourseDiagram() {
@@ -85,6 +86,9 @@ interface Props {
   onMode: (mode: typeof replayModes[number][0]) => void;
   busy: boolean;
   refresh: boolean;
+  updateInfo?: UpdateInfo | null;
+  onOpenUpdateDetails?: () => void;
+  onDismissUpdate?: () => void;
 }
 
 export function filterRuns(runs: RunMetadata[], query: string) {
@@ -95,7 +99,10 @@ export function filterRuns(runs: RunMetadata[], query: string) {
   });
 }
 
-export function RunLibrary({onLoad, onPlay, onCompare, mode, onMode, busy, refresh}: Props) {
+export function RunLibrary({
+  onLoad, onPlay, onCompare, mode, onMode, busy, refresh,
+  updateInfo, onOpenUpdateDetails, onDismissUpdate,
+}: Props) {
   const [runs,setRuns] = useState<RunMetadata[] | null>(null);
   const [query,setQuery] = useState('');
   const [error,setError] = useState(false);
@@ -125,6 +132,13 @@ export function RunLibrary({onLoad, onPlay, onCompare, mode, onMode, busy, refre
   }
   return <div className="run-library">
     <div className="library-inner">
+      {updateInfo?.updateAvailable && onOpenUpdateDetails && onDismissUpdate && (
+        <UpdateMenuBanner
+          info={updateInfo}
+          onDetails={onOpenUpdateDetails}
+          onDismiss={onDismissUpdate}
+        />
+      )}
       <section className="library-hero">
         <CourseDiagram/>
         <div className="library-intro">

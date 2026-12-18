@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Trash2 } from 'lucide-react';
+import { Download, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
 import { SettingsNavigator, type SettingsPage } from './SettingsNavigator';
 import { DronePreset, DroneVersion } from '../engine/DroneCamera';
 import { AudioSettings } from './AudioSettings';
@@ -39,7 +39,7 @@ import { finishes, sheens, weaponEffects } from '../render/WeaponSurface';
 import { ExplosionMarkStyle } from '../render/ShotMarksRenderer';
 import { TrailColorMode, TrailWindowMode } from '../render/TrajectoryRibbon';
 import { ViewmodelStyle } from '../render/ViewmodelOverlay';
-import { CacheStats, clearCache, fetchConfig, patchConfig } from './api';
+import { CacheStats, clearCache, fetchConfig, patchConfig, type UpdateInfo } from './api';
 
 interface SettingsModalProps {
   onServerConfigSaved: () => void;
@@ -58,6 +58,10 @@ interface SettingsModalProps {
   onToggleHudDragMode?: (enabled: boolean) => void;
   slotMetas?: (RunMetadata | null)[];
   refSlot?: number;
+  updateInfo?: UpdateInfo | null;
+  updateBusy?: boolean;
+  onCheckUpdates?: () => void;
+  onOpenUpdateDetails?: () => void;
 }
 
 function formatBytes(bytes: number): string {
@@ -84,6 +88,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onToggleHudDragMode,
   slotMetas = [],
   refSlot = 0,
+  updateInfo = null,
+  updateBusy = false,
+  onCheckUpdates,
+  onOpenUpdateDetails,
 }) => {
   const [internalDockLeft, setInternalDockLeft] = useState(false);
   const dockLeft = dockLeftProp ?? internalDockLeft;
@@ -91,6 +99,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [serverError, setServerError] = useState('');
   const [steamPath, setSteamPath] = useState('');
   const [mirrorsText, setMirrorsText] = useState('');
+  const [checkUpdates, setCheckUpdates] = useState(true);
   const [cacheStats, setCacheStats] = useState<CacheStats | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
   const [serverBusy, setServerBusy] = useState(false);
@@ -110,6 +119,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         if (!current) return;
         setSteamPath(res.config.steamTf2Path ?? '');
         setMirrorsText(res.config.fastdlMirrors.join('\n'));
+        setCheckUpdates(res.config.checkUpdates !== false);
         setCacheStats(res.cacheStats);
       })
       .catch(() => { if (current) setServerError('Could not read the server configuration. Reopen settings to retry.'); });
@@ -129,6 +139,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       const res = await patchConfig({
         steamTf2Path: steamPath.trim() ? steamPath.trim() : null,
         fastdlMirrors: mirrors,
+        checkUpdates,
       });
       setCacheStats(res.cacheStats);
       onServerConfigSaved();
@@ -2111,6 +2122,80 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
       {page === 'performance' && <PerformanceSettings settings={viewerSettings} onChange={onChangeViewerSettings}/>}
       {page === 'files' && <section>
+          <div className="space-y-2.5 rounded-lg border border-zinc-800/90 bg-zinc-900/50 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="font-semibold uppercase tracking-wider text-zinc-300">
+                  JumpLab Updates
+                </span>
+                <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
+                  v{updateInfo?.currentVersion ?? '1.3.0'}
+                </span>
+              </div>
+              {updateInfo?.updateAvailable && updateInfo.latestVersion ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/45 bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                  <Sparkles className="h-3 w-3 text-amber-300" />
+                  v{updateInfo.latestVersion} available
+                </span>
+              ) : updateInfo?.status === 'up-to-date' ? (
+                <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                  Up to date
+                </span>
+              ) : updateInfo?.status === 'offline' ? (
+                <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-[10px] text-zinc-400">
+                  Offline
+                </span>
+              ) : null}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={updateBusy || !onCheckUpdates}
+                onClick={() => onCheckUpdates?.()}
+                className="inline-flex items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 hover:bg-zinc-800 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3 w-3 ${updateBusy ? 'animate-spin' : ''}`} />
+                {updateBusy ? 'Checking…' : 'Check for updates'}
+              </button>
+              {updateInfo?.updateAvailable && updateInfo.latestVersion && (
+                <>
+                  <a
+                    href={updateInfo.downloadUrl ?? updateInfo.releaseUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-md bg-amber-500 px-2.5 py-1.5 text-[11px] font-bold text-zinc-950 hover:bg-amber-400"
+                  >
+                    <Download className="h-3 w-3" />
+                    Download v{updateInfo.latestVersion}
+                  </a>
+                  {onOpenUpdateDetails && (
+                    <button
+                      type="button"
+                      onClick={onOpenUpdateDetails}
+                      className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-medium text-amber-200 hover:bg-amber-500/20"
+                    >
+                      What’s new
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+
+            <label className="flex cursor-pointer items-center gap-2 text-[11px] text-zinc-300">
+              <input
+                type="checkbox"
+                checked={checkUpdates}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setCheckUpdates(next);
+                  void patchConfig({ checkUpdates: next }).catch(() => {});
+                }}
+              />
+              Check GitHub Releases for new versions on startup
+            </label>
+          </div>
+
           <div className="font-semibold uppercase tracking-wider text-zinc-400">
             Steam TF2 & FastDL Mirrors
           </div>

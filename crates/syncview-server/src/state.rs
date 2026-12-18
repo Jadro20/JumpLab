@@ -1,4 +1,5 @@
 use crate::items_game::ItemsGameDb;
+use crate::update::UpdateInfo;
 use std::sync::Arc;
 use syncview_bsp::VpkCollection;
 use syncview_tempus::{AppConfig, TempusClient};
@@ -11,6 +12,7 @@ pub struct AppState {
     pub tempus: TempusClient,
     pub sound_vpks: Arc<RwLock<Option<Arc<VpkCollection>>>>,
     pub items_game: Arc<RwLock<Option<Arc<ItemsGameDb>>>>,
+    pub update_info: Arc<RwLock<Option<UpdateInfo>>>,
 }
 
 impl AppState {
@@ -23,6 +25,7 @@ impl AppState {
             tempus: TempusClient::new(),
             sound_vpks: Arc::new(RwLock::new(None)),
             items_game: Arc::new(RwLock::new(None)),
+            update_info: Arc::new(RwLock::new(None)),
         }
     }
 }

@@ -130,6 +130,43 @@ try {
   for (const token of ['3 custom', '<optgroup label="Animated">', 'Galaxy', 'Iridescent', 'Water Flow']) {
     assert.ok(runnersCustom.includes(token), `runners page missing ${token}`);
   }
+
+  // Update notification banner, popup, modal & Settings -> System search/controls
+  assert.ok(searchSettings('update').includes('files'), 'search "update" should match files');
+  assert.ok(searchSettings('version').includes('files'), 'search "version" should match files');
+  const { UpdateMenuBanner, UpdateToastPopup, UpdateDetailsModal } = await vite.ssrLoadModule('/src/ui/UpdateNotifier.tsx');
+  const sampleUpdate = {
+    currentVersion: '1.3.0',
+    latestVersion: '1.4.0',
+    updateAvailable: true,
+    releaseName: 'JumpLab v1.4.0',
+    releaseUrl: 'https://github.com/Jadro20/JumpLab/releases/tag/v1.4.0',
+    downloadUrl: 'https://github.com/Jadro20/JumpLab/releases/download/v1.4.0/jumplab-v1.4.0-win64.zip',
+    assetName: 'jumplab-v1.4.0-win64.zip',
+    assetSizeBytes: 9040000,
+    publishedAt: '2026-12-18T18:00:00Z',
+    highlights: ['Automatic update notifications with direct ZIP download.'],
+    checkedAt: 1797618600,
+    status: 'update-available',
+  };
+  const bannerHtml = renderToStaticMarkup(createElement(UpdateMenuBanner, {
+    info: sampleUpdate, onDetails: () => {}, onDismiss: () => {},
+  }));
+  for (const token of ['New version available', 'v1.3.0', 'v1.4.0', 'Download ZIP', 'jumplab-v1.4.0-win64.zip']) {
+    assert.ok(bannerHtml.includes(token), `UpdateMenuBanner missing ${token}`);
+  }
+  const popupHtml = renderToStaticMarkup(createElement(UpdateToastPopup, {
+    info: sampleUpdate, onDetails: () => {}, onSnooze: () => {}, onDismiss: () => {},
+  }));
+  assert.ok(popupHtml.includes('JumpLab v1.4.0 is out!') && popupHtml.includes('Skip v1.4.0'));
+  const modalHtml = renderToStaticMarkup(createElement(UpdateDetailsModal, {
+    open: true, info: sampleUpdate, onClose: () => {}, onDismiss: () => {},
+  }));
+  assert.ok(modalHtml.includes('Update Available') && modalHtml.includes('How to update:') && modalHtml.includes('GitHub Release'));
+  const filesWithUpdate = renderToStaticMarkup(createElement(SettingsModal, {
+    open: true, page: 'files', viewerSettings: DEFAULT_VIEWER_SETTINGS, updateInfo: sampleUpdate,
+  }));
+  assert.ok(filesWithUpdate.includes('JumpLab Updates') && filesWithUpdate.includes('v1.4.0 available') && filesWithUpdate.includes('Check for updates'));
   const { formatRunAge, RunAge } = await vite.ssrLoadModule('/src/ui/RunAge.tsx');
   const now = Date.parse('2026-03-31T12:00:00Z');
   const second = now / 1000;

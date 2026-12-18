@@ -40,7 +40,7 @@ const pages = {
   crosshair: ['JumpHUD', 'Crosshair', 'Reticle shape, size, color and outline', 'dot aim gap thickness opacity'],
   audio: ['Audio', 'Audio mixer', 'Volume, sound source, presets and preview', 'rocket launcher blast other runners mute stereo width sample tails distance falloff mix synthesized'],
   performance: ['System', 'Performance', 'Graphics presets and preview resolution', 'low balanced high ultra custom graphics quality fps slow gpu pc specs scale settings'],
-  files: ['System', 'Game files', 'Steam TF2 directory and FastDL mirrors', 'server config folder path install maps textures vpk assets'],
+  files: ['System', 'Game files', 'Steam TF2 directory, FastDL mirrors and updates', 'server config folder path install maps textures vpk assets update updates version release upgrade changelog new version github'],
   cache: ['System', 'Cache', 'Disk usage and clearing cached files', 'storage delete raw demos maps runs clear all'],
 } as const;
 export type SettingsPage = keyof typeof pages;
