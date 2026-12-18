@@ -64,7 +64,7 @@ import {
 import { DEFAULT_AUDIO, DEFAULT_MASTER_VOLUME } from './engine/ReplayAudio';
 import { DEFAULT_JUMP_HUD_CONFIG, getHudAnchorStyle } from './engine/JumpHudConfig';
 import { DEFAULT_DRONE_V4 } from './engine/DroneRace';
-import { DEFAULT_DRONE_PATH_STYLE } from './engine/DroneV3';
+import { DEFAULT_DRONE_PATH_STYLE, type DronePin } from './engine/DroneV3';
 import { DEFAULT_POST_PROCESS_CONFIG } from './render/PostProcessPipeline';
 import { AudioSettings } from './ui/AudioSettings';
 import { MovieSequencerPanel } from './ui/MovieSequencerPanel';
@@ -241,6 +241,7 @@ export const App: React.FC = () => {
   const [audioMixerOpen, setAudioMixerOpen] = useState(false);
   const [sequencerOpen, setSequencerOpen] = useState(false);
   const [directorOpen, setDirectorOpen] = useState(false);
+  const [pinPlacementActive, setPinPlacementActive] = useState(false);
   const [recapOpen, setRecapOpen] = useState(false);
   const [bookmarksOpen, setBookmarksOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
@@ -900,6 +901,102 @@ export const App: React.FC = () => {
     [],
   );
 
+  const getActiveDroneRunContext = useCallback(() => {
+    const engine = rendererRef.current;
+    if (!engine) return null;
+    const settings = engine.getSettings();
+    const preferredIdx = settings.chaseSlot;
+    const activeIdx =
+      slotMetas[preferredIdx] !== null
+        ? preferredIdx
+        : slotMetas.findIndex((m) => m !== null);
+    if (activeIdx < 0) return null;
+    const meta = slotMetas[activeIdx];
+    if (!meta) return null;
+    const offset = engine.clock.offsets[activeIdx] || 0;
+    const demoTick = Math.max(
+      meta.startTick,
+      Math.min(meta.endTick, Math.round(meta.runStartTick + engine.clock.relativeTick + offset)),
+    );
+    return { slotIdx: activeIdx, meta, demoTick };
+  }, [slotMetas]);
+
+  const handleStartFlyPlacePin = useCallback(() => {
+    const engine = rendererRef.current;
+    if (!engine) return;
+    engine.clock.playing = false;
+    engine.syncFreeCamToCurrentCamera();
+    updateViewerSettings({
+      viewMode: 'shared-world',
+      sharedCameraMode: 'freecam',
+      showDroneV3Path: true,
+    });
+    setPinPlacementActive(true);
+    engine.emitHudNow();
+  }, [updateViewerSettings]);
+
+  const handleDropDronePin = useCallback(
+    (autoPreview: boolean) => {
+      const engine = rendererRef.current;
+      const ctx = getActiveDroneRunContext();
+      if (!engine || !ctx) return;
+      const pos = engine.getWorldCameraPosition();
+      const newPin: DronePin = {
+        id: `pin_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        tick: ctx.demoTick,
+        x: pos[0],
+        y: pos[1],
+        z: pos[2],
+        windowSec: 2.0,
+        strength: 'guide',
+      };
+      setViewerSettings((prev) => {
+        const curList = prev.dronePins[ctx.meta.runId] ?? [];
+        const nextList = [...curList, newPin].sort((a, b) => a.tick - b.tick);
+        const next: ViewerSettings = {
+          ...prev,
+          dronePins: { ...prev.dronePins, [ctx.meta.runId]: nextList },
+          showDroneV3Path: true,
+          ...(autoPreview ? { viewMode: 'shared-world', sharedCameraMode: 'drone' } : {}),
+        };
+        engine.updateSettings(next);
+        saveViewerSettings(next);
+        return next;
+      });
+      setPinPlacementActive(false);
+      if (autoPreview) {
+        engine.previewDronePin(newPin, ctx.meta.runStartTick, ctx.slotIdx, 2.5);
+        setToastInfo(
+          `Pinned drone at ${((newPin.tick - ctx.meta.runStartTick) / ctx.meta.tickRate).toFixed(2)}s — previewing in Drone`,
+        );
+      } else {
+        setToastInfo(
+          `Pinned drone at ${((newPin.tick - ctx.meta.runStartTick) / ctx.meta.tickRate).toFixed(2)}s`,
+        );
+      }
+    },
+    [getActiveDroneRunContext],
+  );
+
+  const handlePreviewDronePin = useCallback(
+    (pin: DronePin, runStartTick: number, slotIdx: number) => {
+      const engine = rendererRef.current;
+      if (!engine) return;
+      setPinPlacementActive(false);
+      engine.previewDronePin(pin, runStartTick, slotIdx, 2.5);
+      setViewerSettings((prev) => {
+        const next: ViewerSettings = {
+          ...prev,
+          viewMode: 'shared-world',
+          sharedCameraMode: 'drone',
+        };
+        saveViewerSettings(next);
+        return next;
+      });
+    },
+    [],
+  );
+
   const handleAddCameraKeyframe = useCallback(() => {
     const engine = rendererRef.current;
     if (!engine) return;
@@ -1296,6 +1393,25 @@ export const App: React.FC = () => {
           engine.clock.setLoopB();
           engine.emitHudNow();
           break;
+        case 'p':
+        case 'P': {
+          if (e.ctrlKey || e.metaKey || e.altKey) return;
+          const curSettings = engine.getSettings();
+          if (curSettings.viewMode !== 'shared-world') return;
+          e.preventDefault();
+          if (curSettings.sharedCameraMode !== 'freecam') {
+            handleStartFlyPlacePin();
+          } else {
+            handleDropDronePin(true);
+          }
+          break;
+        }
+        case 'Escape':
+          if (pinPlacementActive) {
+            e.preventDefault();
+            setPinPlacementActive(false);
+          }
+          break;
         case 'm':
         case 'M': {
           e.preventDefault();
@@ -1437,9 +1553,11 @@ export const App: React.FC = () => {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
-    loaderOpen, exportOpen, recapOpen, bookmarksOpen, shortcutsOpen,
+    loaderOpen, exportOpen, recapOpen, bookmarksOpen, shortcutsOpen, pinPlacementActive,
     updateViewerSettings,
     handleAddCameraKeyframe,
+    handleStartFlyPlacePin,
+    handleDropDronePin,
     handleSyncHereAction,
     handleToggleSyncLab,
     handleNudgeSlotOffset,
@@ -1853,6 +1971,8 @@ export const App: React.FC = () => {
                         sharedCameraMode: 'freecam',
                       }));
                     }}
+                    onPreviewDronePin={handlePreviewDronePin}
+                    onStartFlyPlacePin={handleStartFlyPlacePin}
                     onChangeDroneVersion={(ver) => updateViewerSettings({ droneVersion: ver })}
                     onChangeDronePreset={(preset) => updateViewerSettings({ dronePreset: preset })}
                     onResetDroneNudge={() => rendererRef.current?.resetDroneNudge()}
@@ -1924,6 +2044,35 @@ export const App: React.FC = () => {
                   {toastStackNode}
                 </div>}
               </>}
+
+              {pinPlacementActive && hasRuns && !hideHud && (
+                <div className="pointer-events-auto absolute left-1/2 top-3 z-40 flex -translate-x-1/2 items-center gap-2 rounded-full border border-amber-400/60 bg-zinc-950/95 px-3 py-1.5 text-[11px] text-amber-100 shadow-2xl backdrop-blur">
+                  <span className="inline-block h-2 w-2 rounded-full bg-amber-400 animate-pulse" />
+                  <span className="font-semibold">Pin Mode:</span>
+                  <span className="text-zinc-300">Fly to angle</span>
+                  <button
+                    type="button"
+                    onClick={() => handleDropDronePin(true)}
+                    className="rounded-full bg-emerald-500/25 border border-emerald-400/60 px-2.5 py-0.5 text-[10px] font-bold text-emerald-100 hover:bg-emerald-500/40"
+                  >
+                    Drop &amp; Preview (P)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDropDronePin(false)}
+                    className="rounded-full bg-amber-500/20 border border-amber-400/50 px-2 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/35"
+                  >
+                    Drop &amp; Stay
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPinPlacementActive(false)}
+                    className="rounded-full border border-zinc-700 px-2 py-0.5 text-[10px] text-zinc-400 hover:text-zinc-100"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
 
               {activeUpdateNotice &&
                 hasRuns &&
@@ -2000,6 +2149,77 @@ export const App: React.FC = () => {
               droneVersion={viewerSettings.droneVersion}
               droneStatus={hud.droneStatus}
               droneFocusSlot={hud.droneFocus}
+              sharedCameraMode={viewerSettings.sharedCameraMode}
+              activeDroneRun={slotMetas[viewerSettings.chaseSlot] ?? slotMetas.find((m) => m !== null) ?? null}
+              activeDroneTick={(() => {
+                const activeIdx =
+                  slotMetas[viewerSettings.chaseSlot] !== null
+                    ? viewerSettings.chaseSlot
+                    : slotMetas.findIndex((m) => m !== null);
+                const meta = activeIdx >= 0 ? slotMetas[activeIdx] : null;
+                if (!meta) return undefined;
+                return meta.runStartTick + hud.clock.relativeTick + (hud.clock.offsets[activeIdx] ?? 0);
+              })()}
+              dronePins={(() => {
+                const meta = slotMetas[viewerSettings.chaseSlot] ?? slotMetas.find((m) => m !== null);
+                return meta ? viewerSettings.dronePins[meta.runId] ?? [] : [];
+              })()}
+              droneSections={(() => {
+                const meta = slotMetas[viewerSettings.chaseSlot] ?? slotMetas.find((m) => m !== null);
+                return meta ? viewerSettings.droneSections[meta.runId] ?? [] : [];
+              })()}
+              showDronePath={viewerSettings.showDroneV3Path}
+              dronePathStyle={viewerSettings.dronePathStyle}
+              pinPlacementActive={pinPlacementActive}
+              onSaveDronePins={(list) => {
+                const meta = slotMetas[viewerSettings.chaseSlot] ?? slotMetas.find((m) => m !== null);
+                if (!meta) return;
+                const next = { ...viewerSettings.dronePins };
+                if (list.length) next[meta.runId] = list;
+                else delete next[meta.runId];
+                updateViewerSettings({ dronePins: next });
+              }}
+              onSaveDroneSections={(list) => {
+                const meta = slotMetas[viewerSettings.chaseSlot] ?? slotMetas.find((m) => m !== null);
+                if (!meta) return;
+                const next = { ...viewerSettings.droneSections };
+                if (list.length) next[meta.runId] = list;
+                else delete next[meta.runId];
+                updateViewerSettings({ droneSections: next });
+              }}
+              onToggleDronePath={(show) => updateViewerSettings({ showDroneV3Path: show })}
+              onChangeDronePathStyle={(dronePathStyle) => updateViewerSettings({ dronePathStyle })}
+              onCaptureCameraPos={() => rendererRef.current?.getWorldCameraPosition() ?? null}
+              onStartFlyPlacePin={handleStartFlyPlacePin}
+              onDropPinAndPreview={() => handleDropDronePin(true)}
+              onDropPinStayFree={() => handleDropDronePin(false)}
+              onSwitchCameraMode={(mode) => {
+                setPinPlacementActive(false);
+                updateViewerSettings({ viewMode: 'shared-world', sharedCameraMode: mode });
+              }}
+              onJumpToDronePin={(pin) => {
+                const activeIdx =
+                  slotMetas[viewerSettings.chaseSlot] !== null
+                    ? viewerSettings.chaseSlot
+                    : slotMetas.findIndex((m) => m !== null);
+                const meta = activeIdx >= 0 ? slotMetas[activeIdx] : null;
+                if (!meta) return;
+                rendererRef.current?.jumpToDronePin(pin, meta.runStartTick, activeIdx);
+                setViewerSettings((prev) => ({
+                  ...prev,
+                  viewMode: 'shared-world',
+                  sharedCameraMode: 'freecam',
+                }));
+              }}
+              onPreviewDronePin={(pin) => {
+                const activeIdx =
+                  slotMetas[viewerSettings.chaseSlot] !== null
+                    ? viewerSettings.chaseSlot
+                    : slotMetas.findIndex((m) => m !== null);
+                const meta = activeIdx >= 0 ? slotMetas[activeIdx] : null;
+                if (!meta) return;
+                handlePreviewDronePin(pin, meta.runStartTick, activeIdx);
+              }}
               onBakeDrone={(opts) => {
                 const res = rendererRef.current?.bakeActiveDroneToKeyframes(opts) ?? null;
                 if (res && res.keyframes.length >= 2 && opts.activateAfterBake) {

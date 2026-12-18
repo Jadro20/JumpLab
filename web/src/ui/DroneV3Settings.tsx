@@ -15,6 +15,7 @@ export function DroneV3Settings({
   onOpenChange,
   onCaptureCameraPos,
   onJumpToPin,
+  onPreviewPin,
 }: {
   run?: RunMetadata;
   tick?: number;
@@ -23,6 +24,7 @@ export function DroneV3Settings({
   onOpenChange?: (open: boolean) => void;
   onCaptureCameraPos?: () => [number, number, number] | null;
   onJumpToPin?: (pin: DronePin) => void;
+  onPreviewPin?: (pin: DronePin) => void;
 }) {
   const [tab, setTab] = useState<'preset' | 'pins' | 'sections'>('preset');
   const [open, setOpen] = useState(false);
@@ -91,6 +93,7 @@ export function DroneV3Settings({
           }}
           onCaptureCameraPos={onCaptureCameraPos}
           onJumpToPin={onJumpToPin}
+          onPreviewPin={onPreviewPin}
           onEnsurePathVisible={() => {
             if (!settings.showDroneV3Path) onChange({ showDroneV3Path: true });
           }}

@@ -1,4 +1,4 @@
-import { Crosshair, MapPin, Navigation, RefreshCw, Trash2 } from 'lucide-react';
+import { Crosshair, MapPin, Navigation, Play, RefreshCw, Trash2 } from 'lucide-react';
 import {
   DEFAULT_DRONE_PATH_STYLE,
   type DronePathColorMode,
@@ -137,7 +137,9 @@ export function DronePinsEditor({
   onSave,
   onCaptureCameraPos,
   onJumpToPin,
+  onPreviewPin,
   onEnsurePathVisible,
+  hideAddRow = false,
 }: {
   run: RunMetadata;
   tick: number;
@@ -145,7 +147,9 @@ export function DronePinsEditor({
   onSave: (pins: DronePin[]) => void;
   onCaptureCameraPos: () => [number, number, number] | null;
   onJumpToPin?: (pin: DronePin) => void;
+  onPreviewPin?: (pin: DronePin) => void;
   onEnsurePathVisible?: () => void;
+  hideAddRow?: boolean;
 }) {
   const nowTick = Math.max(run.startTick, Math.min(run.endTick, Math.round(tick)));
   const formatTime = (t: number) => `${((t - run.runStartTick) / run.tickRate).toFixed(2)}s`;
@@ -186,37 +190,41 @@ export function DronePinsEditor({
 
   return (
     <div className="space-y-2 text-[11px] text-zinc-200">
-      <p className="text-[10px] leading-snug text-zinc-400">
-        Fly Free Cam (or pause Drone) to the angle you want, then pin it. V3/V4 automatically bends its trajectory to hit your spot at that time while avoiding walls.
-      </p>
+      {!hideAddRow && (
+        <>
+          <p className="text-[10px] leading-snug text-zinc-400">
+            Press <kbd className="rounded bg-zinc-800 px-1 font-mono text-amber-200">P</kbd> in Drone to fly &amp; place a pin, then press <kbd className="rounded bg-zinc-800 px-1 font-mono text-amber-200">P</kbd> again to drop &amp; preview.
+          </p>
 
-      <div className="flex flex-wrap items-center gap-1.5">
-        <button
-          type="button"
-          onClick={() => handlePinHere('guide')}
-          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded border border-amber-500/50 bg-amber-500/15 px-2 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25"
-        >
-          <MapPin className="h-3.5 w-3.5" />
-          Pin Drone Here ({formatTime(nowTick)})
-        </button>
-        {pins.length > 0 && (
-          <button
-            type="button"
-            onClick={() => onSave([])}
-            className="rounded border border-zinc-700 px-2 py-1 text-[10px] text-zinc-400 hover:border-rose-500/60 hover:text-rose-300"
-            title="Clear all trajectory pins for this run"
-          >
-            Clear ({pins.length})
-          </button>
-        )}
-      </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => handlePinHere('guide')}
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded border border-amber-500/50 bg-amber-500/15 px-2 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25"
+            >
+              <MapPin className="h-3.5 w-3.5" />
+              Pin Drone Here ({formatTime(nowTick)})
+            </button>
+            {pins.length > 0 && (
+              <button
+                type="button"
+                onClick={() => onSave([])}
+                className="rounded border border-zinc-700 px-2 py-1 text-[10px] text-zinc-400 hover:border-rose-500/60 hover:text-rose-300"
+                title="Clear all trajectory pins for this run"
+              >
+                Clear ({pins.length})
+              </button>
+            )}
+          </div>
+        </>
+      )}
 
       {pins.length === 0 ? (
         <div className="rounded border border-dashed border-zinc-800 px-2 py-2 text-center text-[10px] text-zinc-500">
-          No pins on {run.playerName} yet. Switch to Free Cam, position above a jump, and click Pin Drone Here.
+          No pins on {run.playerName} yet. Press <b>P</b> (or click <b>Fly &amp; Place Pin</b>) to guide the drone around tricky jumps.
         </div>
       ) : (
-        <div className="max-h-48 space-y-1.5 overflow-y-auto pr-0.5">
+        <div className="max-h-56 space-y-1.5 overflow-y-auto pr-0.5">
           {pins.map((pin, idx) => (
             <div
               key={pin.id}
@@ -227,6 +235,16 @@ export function DronePinsEditor({
                   #{idx + 1} · {formatTime(pin.tick)}
                 </span>
                 <div className="flex items-center gap-1">
+                  {onPreviewPin && (
+                    <button
+                      type="button"
+                      onClick={() => onPreviewPin(pin)}
+                      className="rounded border border-emerald-500/50 bg-emerald-500/15 p-1 text-emerald-200 hover:bg-emerald-500/30"
+                      title="Preview this pin in Drone (rewinds 2.5s and plays)"
+                    >
+                      <Play className="h-2.5 w-2.5 fill-current" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() =>
@@ -248,7 +266,7 @@ export function DronePinsEditor({
                       type="button"
                       onClick={() => onJumpToPin(pin)}
                       className="rounded border border-zinc-700 p-1 text-zinc-300 hover:border-cyan-500 hover:text-cyan-200"
-                      title="Jump camera & playhead to this pin"
+                      title="Fly Free Cam to this pin to inspect or adjust"
                     >
                       <Navigation className="h-2.5 w-2.5" />
                     </button>

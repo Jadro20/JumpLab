@@ -1188,7 +1188,7 @@ button.library-row:hover, .library-all:hover { background: #22242b; }
 .director-icon-btn:hover { background: var(--jl-raised); color: var(--jl-text); }
 .director-tabs {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 3px;
   padding: 6px 8px;
   border-bottom: 1px solid var(--jl-line);
@@ -1198,11 +1198,13 @@ button.library-row:hover, .library-all:hover { background: #22242b; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 3px;
   height: 28px;
+  padding: 0 3px;
   border-radius: 6px;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 550;
+  white-space: nowrap;
   color: var(--jl-muted);
 }
 .director-tabs button:hover { background: var(--jl-raised); color: var(--jl-text); }

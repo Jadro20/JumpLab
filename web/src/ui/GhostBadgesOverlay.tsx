@@ -8,6 +8,7 @@ import {
   Crown,
   Eye,
   Loader2,
+  MapPin,
   Navigation,
   Play,
   Plus,
@@ -584,6 +585,8 @@ interface GhostBadgesOverlayProps {
   onOpenDirector?: () => void;
   onCaptureCameraPos?: () => [number, number, number] | null;
   onJumpToDronePin?: (pin: DronePin, runStartTick: number, slotIndex: number) => void;
+  onPreviewDronePin?: (pin: DronePin, runStartTick: number, slotIndex: number) => void;
+  onStartFlyPlacePin?: () => void;
 }
 
 export const GhostBadgesOverlay: React.FC<GhostBadgesOverlayProps> = ({
@@ -649,6 +652,8 @@ export const GhostBadgesOverlay: React.FC<GhostBadgesOverlayProps> = ({
   onOpenDirector,
   onCaptureCameraPos,
   onJumpToDronePin,
+  onPreviewDronePin,
+  onStartFlyPlacePin,
 }) => {
   const [colorPickerSlot, setColorPickerSlot] = useState<number | null>(null);
   const [syncPickerOpen, setSyncPickerOpen] = useState(false);
@@ -1085,7 +1090,7 @@ export const GhostBadgesOverlay: React.FC<GhostBadgesOverlayProps> = ({
                   onClick={onOpenDirector}
                   className="flex items-center gap-1 whitespace-nowrap rounded border border-amber-500/40 bg-amber-500/15 px-2 py-1 font-semibold text-amber-300 hover:bg-amber-500/30"
                 >
-                  <Clapperboard className="h-3.5 w-3.5" /> Director
+                  <MapPin className="h-3.5 w-3.5" /> Drone Studio
                 </button>
               )}
             </div>
@@ -1158,6 +1163,48 @@ export const GhostBadgesOverlay: React.FC<GhostBadgesOverlayProps> = ({
                       </div>
                     </div>
 
+                    {/* Always-visible 1-click Guided Drone action strip (no buried dropdowns!) */}
+                    {followed && (
+                      <div className="flex items-center gap-1">
+                        {onStartFlyPlacePin && (
+                          <button
+                            type="button"
+                            onClick={onStartFlyPlacePin}
+                            title="Pause here, spawn Free Cam at drone's exact spot, fly to angle & press P to drop + auto-preview"
+                            className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-amber-500/50 bg-amber-500/15 px-1.5 py-1 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/25"
+                          >
+                            <MapPin className="h-3 w-3" />
+                            Pin Spot (P)
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onSettings({ showDroneV3Path: !settings.showDroneV3Path })}
+                          title="Toggle thick 3D planned drone trajectory ribbon"
+                          className={
+                            settings.showDroneV3Path
+                              ? 'rounded border border-cyan-400/50 bg-cyan-500/20 px-1.5 py-1 text-[10px] font-semibold text-cyan-200'
+                              : 'rounded border border-zinc-700 bg-zinc-900 px-1.5 py-1 text-[10px] text-zinc-300 hover:border-zinc-500'
+                          }
+                        >
+                          Path
+                        </button>
+                        {onOpenDirector && (
+                          <button
+                            type="button"
+                            onClick={onOpenDirector}
+                            title="Open persistent Drone Studio panel (Pins, Path styling, Angles, Keyframes & Speed Ramp)"
+                            className="rounded border border-zinc-700 bg-zinc-900 px-1.5 py-1 text-[10px] font-semibold text-zinc-200 hover:border-amber-500/50 hover:text-amber-200"
+                          >
+                            Studio
+                            {(settings.dronePins[followed.meta.runId]?.length ?? 0) > 0
+                              ? ` (${settings.dronePins[followed.meta.runId].length})`
+                              : ''}
+                          </button>
+                        )}
+                      </div>
+                    )}
+
                     {droneVersion === 'v4' && (
                       <DroneV4Controls
                         settings={settings}
@@ -1176,6 +1223,11 @@ export const GhostBadgesOverlay: React.FC<GhostBadgesOverlayProps> = ({
                         onJumpToPin={
                           followed && onJumpToDronePin
                             ? (pin) => onJumpToDronePin(pin, followed.meta.runStartTick, followed.idx)
+                            : undefined
+                        }
+                        onPreviewPin={
+                          followed && onPreviewDronePin
+                            ? (pin) => onPreviewDronePin(pin, followed.meta.runStartTick, followed.idx)
                             : undefined
                         }
                       />
@@ -1385,6 +1437,11 @@ export const GhostBadgesOverlay: React.FC<GhostBadgesOverlayProps> = ({
                             ? (pin) => onJumpToDronePin(pin, followed.meta.runStartTick, followed.idx)
                             : undefined
                         }
+                        onPreviewPin={
+                          onPreviewDronePin
+                            ? (pin) => onPreviewDronePin(pin, followed.meta.runStartTick, followed.idx)
+                            : undefined
+                        }
                       />
                     )}
                   </div>
@@ -1513,6 +1570,11 @@ export const GhostBadgesOverlay: React.FC<GhostBadgesOverlayProps> = ({
                           onJumpToPin={
                             onJumpToDronePin
                               ? (pin) => onJumpToDronePin(pin, targetRun.meta.runStartTick, targetRun.idx)
+                              : undefined
+                          }
+                          onPreviewPin={
+                            onPreviewDronePin
+                              ? (pin) => onPreviewDronePin(pin, targetRun.meta.runStartTick, targetRun.idx)
                               : undefined
                           }
                           onEnsurePathVisible={() => {

@@ -2,10 +2,13 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   Camera,
   Clapperboard,
+  Compass,
   Download,
   Eye,
   EyeOff,
   Gauge,
+  MapPin,
+  Navigation,
   Play,
   Plus,
   RotateCcw,
@@ -13,6 +16,7 @@ import {
   Square,
   Trash2,
   Upload,
+  Video,
   X,
 } from 'lucide-react';
 import {
@@ -25,6 +29,8 @@ import {
 } from '../engine/CameraPath';
 import type { DroneBakeDensity, DroneBakeResult } from '../engine/DroneBaker';
 import { DroneVersion } from '../engine/DroneCamera';
+import type { DronePathStyle, DronePin, DroneSection } from '../engine/DroneV3';
+import type { RunMetadata } from '../engine/RunTrack';
 import {
   estimateSpeedRampDurationSec,
   evaluateSpeedRamp,
@@ -37,9 +43,11 @@ import {
   SpeedRampEasing,
   SpeedRampKeyframe,
 } from '../engine/SpeedRamp';
-import { SLOT_LETTERS } from '../modes/DualPovRenderer';
+import { type SharedCameraMode, SLOT_LETTERS } from '../modes/DualPovRenderer';
+import { DronePathStyleControls, DronePinsEditor } from './DronePinsEditor';
+import { DroneSectionsEditor } from './DroneSectionsEditor';
 
-export type DirectorTab = 'path' | 'ramp' | 'bake';
+export type DirectorTab = 'guide' | 'angles' | 'path' | 'ramp' | 'bake';
 
 export interface DirectorRunnerOption {
   slotIndex: number;
@@ -91,6 +99,26 @@ export interface CinematicsDirectorPanelProps {
     lookAtSlot: number | null;
     activateAfterBake: boolean;
   }) => DroneBakeResult | null;
+  // Guided Auto Drone (Pins, Angles & 3D Path) state
+  sharedCameraMode?: SharedCameraMode;
+  activeDroneRun?: RunMetadata | null;
+  activeDroneTick?: number;
+  dronePins?: DronePin[];
+  droneSections?: DroneSection[];
+  showDronePath?: boolean;
+  dronePathStyle?: DronePathStyle;
+  pinPlacementActive?: boolean;
+  onSaveDronePins?: (pins: DronePin[]) => void;
+  onSaveDroneSections?: (sections: DroneSection[]) => void;
+  onToggleDronePath?: (show: boolean) => void;
+  onChangeDronePathStyle?: (style: DronePathStyle) => void;
+  onCaptureCameraPos?: () => [number, number, number] | null;
+  onStartFlyPlacePin?: () => void;
+  onDropPinAndPreview?: () => void;
+  onDropPinStayFree?: () => void;
+  onSwitchCameraMode?: (mode: SharedCameraMode) => void;
+  onJumpToDronePin?: (pin: DronePin) => void;
+  onPreviewDronePin?: (pin: DronePin) => void;
 }
 
 const RAD2DEG = 180 / Math.PI;
@@ -127,7 +155,7 @@ function yToSpeed(y: number, height: number): number {
 
 export const CinematicsDirectorPanel: React.FC<CinematicsDirectorPanelProps> = ({
   open,
-  initialTab = 'path',
+  initialTab = 'guide',
   onClose,
   mapName,
   tickRate,
@@ -160,6 +188,25 @@ export const CinematicsDirectorPanel: React.FC<CinematicsDirectorPanelProps> = (
   droneStatus,
   droneFocusSlot,
   onBakeDrone,
+  sharedCameraMode = 'drone',
+  activeDroneRun = null,
+  activeDroneTick,
+  dronePins = [],
+  droneSections = [],
+  showDronePath = false,
+  dronePathStyle,
+  pinPlacementActive = false,
+  onSaveDronePins,
+  onSaveDroneSections,
+  onToggleDronePath,
+  onChangeDronePathStyle,
+  onCaptureCameraPos,
+  onStartFlyPlacePin,
+  onDropPinAndPreview,
+  onDropPinStayFree,
+  onSwitchCameraMode,
+  onJumpToDronePin,
+  onPreviewDronePin,
 }) => {
   const [tab, setTab] = useState<DirectorTab>(initialTab);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -386,13 +433,19 @@ export const CinematicsDirectorPanel: React.FC<CinematicsDirectorPanelProps> = (
       <div className="director-head">
         <div className="flex items-center gap-2">
           <Clapperboard className="h-4 w-4 text-[#ffb02e]" />
-          <strong>Cinematics Director</strong>
+          <strong>Drone Studio</strong>
+          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-amber-300">
+            {droneVersion}
+          </span>
+          {droneStatus === 'planning' && (
+            <span className="font-mono text-[9px] text-cyan-300 animate-pulse">Solving…</span>
+          )}
         </div>
         <button
           type="button"
           className="director-icon-btn"
-          title="Close Cinematics Director"
-          aria-label="Close Cinematics Director"
+          title="Close Drone Studio"
+          aria-label="Close Drone Studio"
           onClick={onClose}
         >
           <X className="h-4 w-4" />
@@ -400,7 +453,27 @@ export const CinematicsDirectorPanel: React.FC<CinematicsDirectorPanelProps> = (
       </div>
 
       {/* Tabs */}
-      <div className="director-tabs" role="tablist" aria-label="Cinematics Director sections">
+      <div className="director-tabs" role="tablist" aria-label="Drone Studio sections">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'guide'}
+          className={tab === 'guide' ? 'active' : ''}
+          onClick={() => setTab('guide')}
+        >
+          <MapPin className="h-3 w-3" /> Pins
+          {dronePins.length > 0 && <span className="director-pill amber">{dronePins.length}</span>}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'angles'}
+          className={tab === 'angles' ? 'active' : ''}
+          onClick={() => setTab('angles')}
+        >
+          <Compass className="h-3 w-3" /> Angles
+          {droneSections.length > 0 && <span className="director-pill">{droneSections.length}</span>}
+        </button>
         <button
           type="button"
           role="tab"
@@ -408,7 +481,7 @@ export const CinematicsDirectorPanel: React.FC<CinematicsDirectorPanelProps> = (
           className={tab === 'path' ? 'active' : ''}
           onClick={() => setTab('path')}
         >
-          <Camera className="h-3.5 w-3.5" /> Path
+          <Camera className="h-3 w-3" /> Keys
           {keyframes.length > 0 && <span className="director-pill">{keyframes.length}</span>}
         </button>
         <button
@@ -418,8 +491,8 @@ export const CinematicsDirectorPanel: React.FC<CinematicsDirectorPanelProps> = (
           className={tab === 'ramp' ? 'active' : ''}
           onClick={() => setTab('ramp')}
         >
-          <Gauge className="h-3.5 w-3.5" /> Speed Ramp
-          {speedRamp.enabled && <span className="director-pill amber">{effectiveSpeed.toFixed(2)}×</span>}
+          <Gauge className="h-3 w-3" /> Ramp
+          {speedRamp.enabled && <span className="director-pill amber">{effectiveSpeed.toFixed(1)}×</span>}
         </button>
         <button
           type="button"
@@ -428,7 +501,7 @@ export const CinematicsDirectorPanel: React.FC<CinematicsDirectorPanelProps> = (
           className={tab === 'bake' ? 'active' : ''}
           onClick={() => setTab('bake')}
         >
-          <Sparkles className="h-3.5 w-3.5" /> Bake Drone
+          <Sparkles className="h-3 w-3" /> Bake
         </button>
       </div>
 
@@ -436,6 +509,167 @@ export const CinematicsDirectorPanel: React.FC<CinematicsDirectorPanelProps> = (
 
       {/* Body */}
       <div className="director-body">
+        {tab === 'guide' && (
+          <div className="flex flex-col gap-2.5">
+            {/* Instant Watch Drone <-> Fly Free Cam switcher (always visible!) */}
+            {onSwitchCameraMode && (
+              <div className="grid grid-cols-2 gap-1 rounded-md border border-zinc-800 bg-zinc-950/80 p-1">
+                <button
+                  type="button"
+                  onClick={() => onSwitchCameraMode('drone')}
+                  className={
+                    sharedCameraMode === 'drone'
+                      ? 'inline-flex items-center justify-center gap-1.5 rounded bg-emerald-500/20 py-1 text-[11px] font-semibold text-emerald-200 border border-emerald-500/40'
+                      : 'inline-flex items-center justify-center gap-1.5 rounded py-1 text-[11px] text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
+                  }
+                >
+                  <Video className="h-3.5 w-3.5" />
+                  Watch Drone
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSwitchCameraMode('freecam')}
+                  className={
+                    sharedCameraMode === 'freecam'
+                      ? 'inline-flex items-center justify-center gap-1.5 rounded bg-amber-500/20 py-1 text-[11px] font-semibold text-amber-200 border border-amber-500/40'
+                      : 'inline-flex items-center justify-center gap-1.5 rounded py-1 text-[11px] text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
+                  }
+                >
+                  <Navigation className="h-3.5 w-3.5" />
+                  Fly Free Cam
+                </button>
+              </div>
+            )}
+
+            {/* Primary 1-Click Guided Pin Workflow */}
+            {activeDroneRun ? (
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/[0.06] p-2.5 space-y-2">
+                {sharedCameraMode !== 'freecam' ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onStartFlyPlacePin?.()}
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-amber-400/60 bg-amber-500/20 px-2.5 py-1.5 text-[11px] font-bold text-amber-100 hover:bg-amber-500/30"
+                    >
+                      <MapPin className="h-3.5 w-3.5" />
+                      Fly &amp; Place Pin (P)
+                    </button>
+                    <p className="text-[10px] leading-snug text-zinc-400">
+                      Pauses here and spawns Free Cam at the drone&apos;s exact spot. Move to your angle and press <b className="text-amber-200">P</b> again to drop &amp; auto-preview in Drone.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <div className="flex gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onDropPinAndPreview?.()}
+                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md border border-emerald-400/60 bg-emerald-500/20 px-2 py-1.5 text-[11px] font-bold text-emerald-100 hover:bg-emerald-500/30"
+                        title="Drop pin at camera, switch straight back to Drone, rewind 2.5s and play"
+                      >
+                        <Play className="h-3.5 w-3.5 fill-current" />
+                        Drop &amp; Preview (P)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDropPinStayFree?.()}
+                        className="inline-flex items-center justify-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25"
+                        title="Drop pin and stay in Free Cam to place another pin"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Drop
+                      </button>
+                    </div>
+                    <p className="text-[10px] leading-snug text-zinc-400">
+                      {pinPlacementActive
+                        ? 'Pin mode active — fly to your desired vantage point, then press P to drop & watch the drone curve through it.'
+                        : 'Click Drop & Preview (or press P) to bend the drone here and immediately watch the shot.'}
+                    </p>
+                  </>
+                )}
+              </div>
+            ) : (
+              <div className="rounded border border-zinc-800 p-2 text-[11px] text-zinc-400">
+                Load a run to place Drone Pins.
+              </div>
+            )}
+
+            {/* Saved Pins List (always visible, zero nested dropdowns) */}
+            {activeDroneRun && onSaveDronePins && onCaptureCameraPos && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                  <span>Pins for {activeDroneRun.playerName}</span>
+                  {dronePins.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onSaveDronePins([])}
+                      className="text-[10px] font-normal normal-case text-zinc-500 hover:text-rose-300"
+                    >
+                      Clear all ({dronePins.length})
+                    </button>
+                  )}
+                </div>
+                <DronePinsEditor
+                  key={activeDroneRun.runId}
+                  run={activeDroneRun}
+                  tick={activeDroneTick ?? activeDroneRun.runStartTick}
+                  pins={dronePins}
+                  onSave={onSaveDronePins}
+                  onCaptureCameraPos={onCaptureCameraPos}
+                  onJumpToPin={onJumpToDronePin}
+                  onPreviewPin={onPreviewDronePin}
+                  onEnsurePathVisible={() => {
+                    if (!showDronePath) onToggleDronePath?.(true);
+                  }}
+                  hideAddRow
+                />
+              </div>
+            )}
+
+            {/* Always-Visible 3D Drone Path Styling */}
+            {onToggleDronePath && (
+              <div className="border-t border-zinc-800 pt-2">
+                <label className="flex cursor-pointer items-center justify-between text-[11px] font-semibold text-zinc-200">
+                  <span>Show 3D planned drone path</span>
+                  <input
+                    type="checkbox"
+                    className="accent-amber-400"
+                    checked={showDronePath}
+                    onChange={(e) => onToggleDronePath(e.target.checked)}
+                  />
+                </label>
+                {showDronePath && dronePathStyle && onChangeDronePathStyle && (
+                  <DronePathStyleControls
+                    style={dronePathStyle}
+                    onChange={onChangeDronePathStyle}
+                  />
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {tab === 'angles' && (
+          <div className="flex flex-col gap-2.5 text-[11px] text-zinc-200">
+            <p className="text-[10px] leading-snug text-zinc-400">
+              Force a preferred camera angle (e.g. <b className="text-amber-200">High / Above</b>, <b className="text-amber-200">Side Left</b>, <b className="text-amber-200">Front Catch</b>) or follow distance across any marked section of the run.
+            </p>
+            {activeDroneRun && onSaveDroneSections ? (
+              <DroneSectionsEditor
+                key={activeDroneRun.runId}
+                run={activeDroneRun}
+                tick={activeDroneTick ?? activeDroneRun.runStartTick}
+                sections={droneSections}
+                onSave={onSaveDroneSections}
+              />
+            ) : (
+              <div className="rounded border border-zinc-800 p-2 text-zinc-400">
+                Load a run to edit drone angle sections.
+              </div>
+            )}
+          </div>
+        )}
+
         {tab === 'path' && (
           <div className="flex flex-col gap-2.5">
             {/* Primary controls */}

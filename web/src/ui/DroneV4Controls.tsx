@@ -31,6 +31,7 @@ export function DroneV4Controls({
   tick,
   onCaptureCameraPos,
   onJumpToPin,
+  onPreviewPin,
 }: {
   settings: ViewerSettings;
   onChange: (patch: Partial<ViewerSettings>) => void;
@@ -41,6 +42,7 @@ export function DroneV4Controls({
   tick?: number;
   onCaptureCameraPos?: () => [number, number, number] | null;
   onJumpToPin?: (pin: DronePin) => void;
+  onPreviewPin?: (pin: DronePin) => void;
 }) {
   const [guideTab, setGuideTab] = useState<'pins' | 'sections'>('pins');
   const value = settings.droneV4;
@@ -172,6 +174,7 @@ export function DroneV4Controls({
                 }}
                 onCaptureCameraPos={onCaptureCameraPos}
                 onJumpToPin={onJumpToPin}
+                onPreviewPin={onPreviewPin}
                 onEnsurePathVisible={() => {
                   if (!settings.showDroneV3Path) onChange({ showDroneV3Path: true });
                 }}

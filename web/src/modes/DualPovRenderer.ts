@@ -1636,6 +1636,37 @@ export class DualPovRenderer {
     ];
   }
 
+  /** Copies the active worldCamera position & orientation into Free Cam so switching from Drone/Chase never teleports. */
+  syncFreeCamToCurrentCamera(): void {
+    this.freePos.copy(this.worldCamera.position);
+    const prevOrder = this.worldCamera.rotation.order;
+    this.worldCamera.rotation.order = 'YXZ';
+    this.freeYaw = this.worldCamera.rotation.y;
+    this.freePitch = Math.max(-1.52, Math.min(1.52, this.worldCamera.rotation.x));
+    this.worldCamera.rotation.order = prevOrder;
+    this.freeCamInitialized = true;
+  }
+
+  /** Seeks just before a Drone Pin, switches to Drone mode, and plays so you immediately watch the guided shot. */
+  previewDronePin(pin: DronePin, runStartTick: number, slotIndex: number, leadInSec = 2.5): void {
+    const slotOffset = this.clock.offsets[slotIndex] || 0;
+    const leadTicks = Math.round(Math.max(0.5, leadInSec) * this.clock.tickRate);
+    const targetRelTick = Math.max(
+      this.clock.minRelativeTick,
+      pin.tick - runStartTick - slotOffset - leadTicks,
+    );
+    if (this.pointerLocked) {
+      document.exitPointerLock?.();
+    }
+    this.settings.viewMode = 'shared-world';
+    this.settings.sharedCameraMode = 'drone';
+    this.cameraPathActive = false;
+    this.ensureDronePlanForActiveSlot();
+    this.clock.seekRelativeTick(targetRelTick);
+    this.clock.playing = true;
+    this.emitHudNow();
+  }
+
   /** Seeks to a Drone Pin's tick and moves Free Cam to the pin aimed at the active runner. */
   jumpToDronePin(pin: DronePin, runStartTick: number, slotIndex: number): void {
     const slotOffset = this.clock.offsets[slotIndex] || 0;
@@ -2398,6 +2429,7 @@ export class DualPovRenderer {
   updateSettings(partial: Partial<ViewerSettings>): void {
     const oldScale = this.settings.previewScale;
     const prevMode = this.settings.viewMode;
+    const prevSharedCam = this.settings.sharedCameraMode;
     const prevColorMode = this.settings.trailColorMode;
     const colorsChanged = partial.slotColors !== undefined;
     const refChanged = partial.refSlot !== undefined && partial.refSlot !== this.settings.refSlot;
@@ -2511,8 +2543,26 @@ export class DualPovRenderer {
       if (firstValid >= 0) this.teleportFreeCamToSlot(firstValid);
     }
 
+    // Switching from Drone/Chase -> Free Cam seamlessly inherits the current camera pose instead of teleporting away!
+    if (
+      prevMode === 'shared-world' &&
+      this.settings.viewMode === 'shared-world' &&
+      prevSharedCam !== 'freecam' &&
+      this.settings.sharedCameraMode === 'freecam'
+    ) {
+      this.syncFreeCamToCurrentCamera();
+    }
+
+    // Leaving freecam releases pointer lock cleanly
+    if (prevSharedCam === 'freecam' && this.settings.sharedCameraMode !== 'freecam' && this.pointerLocked) {
+      document.exitPointerLock?.();
+    }
+
     // Trigger background predictive Drone plan whenever Drone mode or its settings/target change
-    if (this.settings.viewMode === 'shared-world' && this.settings.sharedCameraMode === 'drone') {
+    if (
+      this.settings.viewMode === 'shared-world' &&
+      (this.settings.sharedCameraMode === 'drone' || this.settings.showDroneV3Path)
+    ) {
       if (partial.chaseSlot !== undefined || partial.sharedCameraMode === 'drone') {
         this.liveDroneFallback.reset();
       }
