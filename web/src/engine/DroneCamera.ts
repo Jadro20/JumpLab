@@ -16,7 +16,7 @@ import {
 } from './BspCollider';
 import { createEmptySample, FLAG_DUCKING, FLAG_ON_GROUND, isReplayCut, RunTrack } from './RunTrack';
 import { surveyDroneRoute } from './DroneRouteGuide';
-import type { DroneSection } from './DroneV3';
+import type { DronePin, DroneSection } from './DroneV3';
 import { repairDroneFlight } from './DroneFlightPath';
 import { distanceCost, DroneV3Tuning, resolveV3Tuning, V3_PLAYER_CLEARANCE, wallCost } from './DroneV3';
 import { bodyFrustumSlope, frameDronePlayer } from './DroneFraming';
@@ -35,6 +35,7 @@ export interface DronePlanConfig {
   motion?: DroneMotion;
   v3Tuning?: DroneV3Tuning;
   sections?: DroneSection[];
+  pins?: DronePin[];
   /** Scales base follow radius `r0` (0.5x .. 2.0x, default 1.0x). */
   distanceScale: number;
   /** Smoothly widens FOV by up to +8° at high speed. */
@@ -1523,7 +1524,11 @@ export function solveDroneTrack(
       projectAllSamples(28, 32, false);
       wallConstrainedSmooth(0.05, 26);
 
-      repairDroneFlight(collider, seg.start, segX, segY, segZ, tX, tY, tZ, tSec, flightCuts, smoothEdges, v3, guide, v4, race?.frames, cfg.motion);
+      repairDroneFlight(
+        collider, seg.start, segX, segY, segZ, tX, tY, tZ, tSec, flightCuts, smoothEdges,
+        v3, guide, v4, race?.frames, cfg.motion,
+        { ticks: input.ticks, tickRate, pins: cfg.pins, sections: cfg.sections },
+      );
     }
 
     // Step 5: Compute unwrapped yaw, clamped pitch, banking roll, and dynamic speed FOV

@@ -2,7 +2,15 @@ import { BspCollider, createClosestPointHit, POINT_OPEN, TRI_COLLIDE } from './B
 import type { DroneRouteGuide } from './DroneRouteGuide';
 import { crowdClearance, type RaceFrame } from './DroneRace';
 import { v4WallCost } from './DroneMotion';
-import { distanceCost, DroneV3Tuning, V3_PLAYER_CLEARANCE, wallCost } from './DroneV3';
+import {
+  distanceCost,
+  type DroneAngleBias,
+  type DronePin,
+  type DroneSection,
+  DroneV3Tuning,
+  V3_PLAYER_CLEARANCE,
+  wallCost,
+} from './DroneV3';
 
 type Point = [number, number, number];
 interface State {
@@ -15,10 +23,17 @@ const distance = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1], a[
 const mix = (a: Point, b: Point, t: number): Point =>
   [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 
+export interface ContinuousFlightGuidance {
+  ticks: Int32Array;
+  tickRate: number;
+  pins?: DronePin[];
+  sections?: DroneSection[];
+}
+
 /** Find a connected route through one replay segment, including a continuous hold when sight is lost. */
 export function planContinuousFlight(collider: BspCollider, start: number, x: Float32Array, y: Float32Array,
   z: Float32Array, tx: Float32Array, ty: Float32Array, tz: Float32Array, time: Float32Array, base: DroneV3Tuning,
-  guide?: DroneRouteGuide, race?: RaceFrame[], v4 = false) {
+  guide?: DroneRouteGuide, race?: RaceFrame[], v4 = false, guidance?: ContinuousFlightGuidance) {
   const count = x.length;
   const surfaceCost = v4 ? v4WallCost : wallCost;
   const runners: Point[] = new Array(count);
@@ -27,6 +42,37 @@ export function planContinuousFlight(collider: BspCollider, start: number, x: Fl
     runners[i] = [tx[start + i], ty[start + i], tz[start + i]];
     if (i) travel[i] = travel[i - 1] + distance(runners[i - 1], runners[i]);
   }
+
+  // Precompute wall-safe pin targets overlapping this continuous segment
+  interface ResolvedPin {
+    tick: number;
+    pos: Point;
+    windowSec: number;
+    strict: boolean;
+  }
+  const resolvedPins: ResolvedPin[] = [];
+  const segTicks = guidance?.ticks;
+  const tickRate = Math.max(1, guidance?.tickRate ?? 66.666667);
+  if (segTicks && guidance?.pins?.length && count > 0) {
+    const segFirstTick = segTicks[start];
+    const segLastTick = segTicks[start + count - 1];
+    for (const pin of guidance.pins) {
+      const padTicks = Math.ceil((pin.windowSec + 1.2) * tickRate);
+      if (pin.tick + padTicks < segFirstTick || pin.tick - padTicks > segLastTick) continue;
+      const safePos: Point = [pin.x, pin.y, pin.z];
+      collider.spherePushOut(safePos, 26, 4);
+      resolvedPins.push({
+        tick: pin.tick,
+        pos: safePos,
+        windowSec: pin.windowSec,
+        strict: pin.strength === 'strict',
+      });
+    }
+  }
+  const angleSections =
+    segTicks && guidance?.sections?.length
+      ? guidance.sections.filter((s) => s.angle && s.angle !== 'auto')
+      : [];
   function trailPoint(at: number, path = runners): Point {
     let lo = 0, hi = count - 1;
     while (lo + 1 < hi) {
@@ -58,7 +104,67 @@ export function planContinuousFlight(collider: BspCollider, start: number, x: Fl
     const tuning = guide?.tuning[i] ?? base;
     const runnerStep = distance(prevR, r);
     const routeSpeed = guide?.speed[i] ?? runnerStep / dt;
-    const limit = Math.min(4000 * dt, 650 * dt + 1.55 * runnerStep);
+    const curTick = segTicks ? segTicks[start + i] : 0;
+
+    // Evaluate active user Drone Pins at this step
+    let activePin: ResolvedPin | null = null;
+    let activePinW = 0;
+    let pinApproachActive = false;
+    let pinWantsLow = false;
+    for (let pi = 0; pi < resolvedPins.length; pi++) {
+      const rp = resolvedPins[pi];
+      const dtSec = Math.abs(curTick - rp.tick) / tickRate;
+      if (dtSec <= rp.windowSec + 0.9) {
+        pinApproachActive = true;
+        const w =
+          dtSec < rp.windowSec
+            ? 0.5 * (1 + Math.cos((Math.PI * dtSec) / Math.max(0.05, rp.windowSec)))
+            : 0;
+        if (w >= activePinW) {
+          activePin = rp;
+          activePinW = w;
+          pinWantsLow = rp.pos[1] < r[1] - 32;
+        }
+      }
+    }
+
+    // Evaluate active section Angle / Elevation override at this step
+    let activeAngle: DroneAngleBias = 'auto';
+    let activeAngleW = 0;
+    if (angleSections.length) {
+      for (let si = 0; si < angleSections.length; si++) {
+        const s = angleSections[si];
+        if (curTick >= s.start && curTick <= s.end && s.angle && s.angle !== 'auto') {
+          const fade = Math.min(tickRate * 0.35, Math.max(1, (s.end - s.start) / 2));
+          const u = Math.min(1, (curTick - s.start) / fade, (s.end - curTick) / fade);
+          activeAngle = s.angle;
+          activeAngleW = u * u * (3 - 2 * u);
+          break;
+        }
+      }
+    }
+
+    // Horizontal forward/right basis of runner motion (for elevated & angle-override candidates)
+    const backR = runners[Math.max(0, i - 4)];
+    const fwdR = runners[Math.min(count - 1, i + 4)];
+    let fwdX = fwdR[0] - backR[0];
+    let fwdZ = fwdR[2] - backR[2];
+    const fwdLen = Math.hypot(fwdX, fwdZ);
+    if (fwdLen > 2) {
+      fwdX /= fwdLen;
+      fwdZ /= fwdLen;
+    } else {
+      const dxD = r[0] - desired[0];
+      const dzD = r[2] - desired[2];
+      const dLen = Math.hypot(dxD, dzD);
+      fwdX = dLen > 1 ? dxD / dLen : 1;
+      fwdZ = dLen > 1 ? dzD / dLen : 0;
+    }
+    const rightX = -fwdZ;
+    const rightZ = fwdX;
+
+    const pinBoost = activePin && activePin.strict && (activePinW > 0.02 || pinApproachActive) ? 1.55 : pinApproachActive ? 1.25 : 1.0;
+    const limit = Math.min(4800 * dt, (650 * dt + 1.55 * runnerStep) * pinBoost);
     const candidates: Point[] = [];
     function offer(p: Point) {
       if (candidates.some(q => distance(q, p) < 3)) return;
@@ -108,6 +214,88 @@ export function planContinuousFlight(collider: BspCollider, start: number, x: Fl
       }
       buffered([r[0], r[1] + tuning.near, r[2]]);
     }
+
+    // Open-air high/level candidates so long jumps don't force the drone to film from underneath
+    if (!confined && (desired[1] < r[1] - 18 || r[1] - prevR[1] > 6)) {
+      const midDist = (tuning.near + tuning.far) * 0.5;
+      const azBase = Math.atan2(desired[2] - r[2], desired[0] - r[0]);
+      for (const da of [0, Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2]) {
+        const a = azBase + da;
+        buffered([r[0] + tuning.near * Math.cos(a), r[1] + 56, r[2] + tuning.near * Math.sin(a)]);
+        buffered([r[0] + midDist * Math.cos(a), r[1] + 110, r[2] + midDist * Math.sin(a)]);
+      }
+    }
+
+    // Angle / Elevation section override candidate injection (plus smooth climb/orbit stepping stones from parents)
+    if (activeAngle !== 'auto' && activeAngleW > 0.01) {
+      const midDist = (tuning.near + tuning.far) * 0.5;
+      const radii = [tuning.near, midDist];
+      let guideTarget: Point | null = null;
+      if (activeAngle === 'above') {
+        const azBase = Math.atan2(desired[2] - r[2], desired[0] - r[0]);
+        guideTarget = [r[0] + tuning.near * Math.cos(azBase), r[1] + 185, r[2] + tuning.near * Math.sin(azBase)];
+        for (const d of radii) {
+          for (const da of [0, Math.PI / 3, -Math.PI / 3, Math.PI]) {
+            const a = azBase + da;
+            buffered([r[0] + d * Math.cos(a), r[1] + 150, r[2] + d * Math.sin(a)]);
+            buffered([r[0] + d * 1.05 * Math.cos(a), r[1] + 210, r[2] + d * 1.05 * Math.sin(a)]);
+          }
+        }
+      } else if (activeAngle === 'level') {
+        const azBase = Math.atan2(desired[2] - r[2], desired[0] - r[0]);
+        guideTarget = [r[0] + tuning.near * Math.cos(azBase), r[1] + 26, r[2] + tuning.near * Math.sin(azBase)];
+        for (const d of radii) {
+          for (const da of [0, Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2]) {
+            const a = azBase + da;
+            buffered([r[0] + d * Math.cos(a), r[1] + 24, r[2] + d * Math.sin(a)]);
+          }
+        }
+      } else {
+        let dx = -fwdX, dz = -fwdZ, h = 58;
+        if (activeAngle === 'side-left') { dx = -rightX; dz = -rightZ; h = 52; }
+        else if (activeAngle === 'side-right') { dx = rightX; dz = rightZ; h = 52; }
+        else if (activeAngle === 'front') { dx = fwdX; dz = fwdZ; h = 64; }
+        const baseAz = Math.atan2(dz, dx);
+        guideTarget = [r[0] + tuning.near * Math.cos(baseAz), r[1] + h, r[2] + tuning.near * Math.sin(baseAz)];
+        for (const d of radii) {
+          for (const da of [0, 0.35, -0.35]) {
+            const a = baseAz + da;
+            buffered([r[0] + d * Math.cos(a), r[1] + h, r[2] + d * Math.sin(a)]);
+            buffered([r[0] + d * Math.cos(a), r[1] + h + 68, r[2] + d * Math.sin(a)]);
+          }
+        }
+      }
+      if (guideTarget && parents) {
+        for (const prev of parents.slice(0, 6)) {
+          const lenToTarget = distance(prev.pos, guideTarget);
+          if (lenToTarget > 1) {
+            const stepFrac = Math.min(1, (limit * 0.9) / lenToTarget);
+            buffered(mix(prev.pos, guideTarget, stepFrac));
+          }
+        }
+      }
+    }
+
+    // Guided Drone Pin candidate injection (target + smooth stepping stones into/out of pin)
+    if (pinApproachActive && activePin) {
+      const pinP = activePin.pos;
+      buffered(pinP);
+      for (const f of [0.25, 0.5, 0.75]) {
+        buffered(mix(desired, pinP, f));
+      }
+      if (parents) {
+        for (const prev of parents.slice(0, 6)) {
+          const lenToPin = distance(prev.pos, pinP);
+          if (lenToPin > 1) {
+            const stepFrac = Math.min(1, (limit * 0.92) / lenToPin);
+            const stepPt = mix(prev.pos, pinP, stepFrac);
+            buffered(stepPt);
+            if (stepFrac < 0.9) buffered(mix(prev.pos, pinP, stepFrac * 0.5));
+          }
+        }
+      }
+    }
+
     if (parents) {
       for (const prev of parents.slice(0, 6)) {
         offer(prev.pos);
@@ -145,8 +333,50 @@ export function planContinuousFlight(collider: BspCollider, start: number, x: Fl
       const visible = collider.hasLineOfSight(...p, ...r);
       if (!parents && !visible && collider.classifyPoint(...p) !== POINT_OPEN) continue;
       const gap = clearance(p, tuning.wallBuffer);
-      let cost = distance(p, desired) ** 2 * 0.003 + distanceCost(distance(p, r), tuning)
+      const distToR = distance(p, r);
+      const pinTetherRelax = activePin && activePin.strict ? 1 - 0.78 * activePinW : 1 - 0.35 * activePinW;
+      const angleTetherRelax = activeAngle !== 'auto' ? 1 - 0.7 * activeAngleW : 1;
+      const desiredRelax = Math.min(pinTetherRelax, angleTetherRelax);
+      let cost = distance(p, desired) ** 2 * 0.003 * desiredRelax
+        + distanceCost(distToR, tuning) * pinTetherRelax
         + surfaceCost(gap, tuning) + (visible ? 0 : 24000);
+
+      // Gentle under-shot penalty in open air so long jumps prefer level/high angles over staring up from underneath
+      if (!confined && !pinWantsLow && activeAngle === 'auto' && p[1] < r[1] - 44) {
+        const under = (r[1] - 44 - p[1]) / Math.max(96, distToR);
+        cost += 2600 * under * under;
+      }
+
+      // Guided Drone Pin attraction cost (raised-cosine bell around pin.tick)
+      if (activePin && activePinW > 0.001) {
+        const pinPull = activePin.strict ? 0.95 : 0.16;
+        const dPin = distance(p, activePin.pos);
+        cost += pinPull * activePinW * dPin * dPin;
+      }
+
+      // Section Angle / Elevation override cost
+      if (activeAngle !== 'auto' && activeAngleW > 0.01) {
+        const relX = p[0] - r[0];
+        const relY = p[1] - r[1];
+        const relZ = p[2] - r[2];
+        const hLen = Math.hypot(relX, relZ);
+        if (activeAngle === 'above') {
+          const elevErr = Math.max(0, (160 - relY) / 120);
+          cost += 16000 * activeAngleW * elevErr * elevErr;
+        } else if (activeAngle === 'level') {
+          const elevErr = (relY - 26) / 110;
+          cost += 6500 * activeAngleW * elevErr * elevErr;
+        } else if (hLen > 1) {
+          let txDir = -fwdX, tzDir = -fwdZ;
+          if (activeAngle === 'side-left') { txDir = -rightX; tzDir = -rightZ; }
+          else if (activeAngle === 'side-right') { txDir = rightX; tzDir = rightZ; }
+          else if (activeAngle === 'front') { txDir = fwdX; tzDir = fwdZ; }
+          const align = (relX * txDir + relZ * tzDir) / hLen; // -1..1
+          const misalign = Math.max(0, 1 - align); // 0..2
+          const underErr = Math.max(0, (16 - relY) / 120);
+          cost += activeAngleW * (7500 * misalign * misalign + 3200 * underErr * underErr);
+        }
+      }
       if (v4 && !confined) {
         // A small lateral displacement almost directly below the lens can
         // reverse azimuth. Prefer a shoulder with a stable horizontal bearing.

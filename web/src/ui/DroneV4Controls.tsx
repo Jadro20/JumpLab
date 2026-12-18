@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react';
 import { DEFAULT_DRONE_V4, type DroneV4Settings } from '../engine/DroneRace';
+import type { DronePin } from '../engine/DroneV3';
+import type { RunMetadata } from '../engine/RunTrack';
 import type { ViewerSettings } from '../modes/DualPovRenderer';
+import { DronePathStyleControls, DronePinsEditor } from './DronePinsEditor';
+import { DroneSectionsEditor } from './DroneSectionsEditor';
 
 const fields = [
   ['holdSec', 'Confirm lead', 0, 1.5, 0.05],
@@ -17,13 +21,28 @@ const pickDraft = (v: DroneV4Settings): SliderDraft => ({
   separation: v.separation,
 });
 
-export function DroneV4Controls({ settings, onChange, runner, partner, solo }: {
+export function DroneV4Controls({
+  settings,
+  onChange,
+  runner,
+  partner,
+  solo,
+  run,
+  tick,
+  onCaptureCameraPos,
+  onJumpToPin,
+}: {
   settings: ViewerSettings;
   onChange: (patch: Partial<ViewerSettings>) => void;
   runner?: string;
   partner?: string;
   solo?: boolean;
+  run?: RunMetadata;
+  tick?: number;
+  onCaptureCameraPos?: () => [number, number, number] | null;
+  onJumpToPin?: (pin: DronePin) => void;
 }) {
+  const [guideTab, setGuideTab] = useState<'pins' | 'sections'>('pins');
   const value = settings.droneV4;
   const leader = value.mode === 'leader';
   const [draft, setDraft] = useState<SliderDraft>(() => pickDraft(value));
@@ -97,7 +116,83 @@ export function DroneV4Controls({ settings, onChange, runner, partner, solo }: {
             onChange={e => onChange({ showDroneV3Path: e.target.checked })} />
           Show planned path
         </label>
+        {settings.showDroneV3Path && (
+          <DronePathStyleControls
+            style={settings.dronePathStyle}
+            onChange={(dronePathStyle) => onChange({ dronePathStyle })}
+          />
+        )}
       </details>
+      {run && onCaptureCameraPos && (
+        <details className="border-t border-zinc-800 pt-1.5">
+          <summary className="cursor-pointer font-semibold text-amber-300">
+            Guide trajectory
+            {(settings.dronePins[run.runId]?.length ?? 0) > 0
+              ? ` (${settings.dronePins[run.runId].length} pins)`
+              : ''}
+          </summary>
+          <div className="mt-1.5 space-y-2">
+            <div className="flex gap-1">
+              <button
+                type="button"
+                aria-pressed={guideTab === 'pins'}
+                onClick={() => setGuideTab('pins')}
+                className={
+                  guideTab === 'pins'
+                    ? 'rounded bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-200 border border-amber-500/40'
+                    : 'rounded px-2 py-0.5 text-[10px] text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200'
+                }
+              >
+                Position Pins ({settings.dronePins[run.runId]?.length ?? 0})
+              </button>
+              <button
+                type="button"
+                aria-pressed={guideTab === 'sections'}
+                onClick={() => setGuideTab('sections')}
+                className={
+                  guideTab === 'sections'
+                    ? 'rounded bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-200 border border-amber-500/40'
+                    : 'rounded px-2 py-0.5 text-[10px] text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200'
+                }
+              >
+                Angles &amp; Sections ({settings.droneSections[run.runId]?.length ?? 0})
+              </button>
+            </div>
+            {guideTab === 'pins' ? (
+              <DronePinsEditor
+                key={run.runId}
+                run={run}
+                tick={tick ?? run.runStartTick}
+                pins={settings.dronePins[run.runId] ?? []}
+                onSave={(list) => {
+                  const next = { ...settings.dronePins };
+                  if (list.length) next[run.runId] = list;
+                  else delete next[run.runId];
+                  onChange({ dronePins: next });
+                }}
+                onCaptureCameraPos={onCaptureCameraPos}
+                onJumpToPin={onJumpToPin}
+                onEnsurePathVisible={() => {
+                  if (!settings.showDroneV3Path) onChange({ showDroneV3Path: true });
+                }}
+              />
+            ) : (
+              <DroneSectionsEditor
+                key={run.runId}
+                run={run}
+                tick={tick ?? run.runStartTick}
+                sections={settings.droneSections[run.runId] ?? []}
+                onSave={(list) => {
+                  const next = { ...settings.droneSections };
+                  if (list.length) next[run.runId] = list;
+                  else delete next[run.runId];
+                  onChange({ droneSections: next });
+                }}
+              />
+            )}
+          </div>
+        </details>
+      )}
     </div>
   );
 }

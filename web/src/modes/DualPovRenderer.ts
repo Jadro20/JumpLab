@@ -50,7 +50,15 @@ import {
   SolvedRocketPovCue,
   solveRocketPovCues,
 } from '../engine/DroneCamera';
-import { DroneSections, DroneV3Overrides } from '../engine/DroneV3';
+import {
+  DEFAULT_DRONE_PATH_STYLE,
+  type DronePathStyle,
+  type DronePin,
+  type DronePins,
+  DroneSections,
+  DroneV3Overrides,
+} from '../engine/DroneV3';
+import { DronePathVisual } from '../render/DronePathVisual';
 import { DEFAULT_DRONE_V4, raceFrameAt, type DroneV4Settings, type RaceEntry } from '../engine/DroneRace';
 import { sampleV4Motion } from '../engine/DroneMotion';
 import { frameDronePlayer, widenForPartner } from '../engine/DroneFraming';
@@ -322,7 +330,9 @@ export interface ViewerSettings extends WeaponAppearance, WeaponAndProjectileCha
   droneV4: DroneV4Settings;
   droneV3Overrides: DroneV3Overrides;
   droneSections: DroneSections;
+  dronePins: DronePins;
   showDroneV3Path: boolean;
+  dronePathStyle: DronePathStyle;
   /** Predictive Drone Camera framing preset */
   dronePreset: DronePreset;
   /** Predictive Drone Camera distance multiplier (0.5..2.0) */
@@ -591,7 +601,9 @@ export class DualPovRenderer {
     droneV4: { ...DEFAULT_DRONE_V4 },
     droneV3Overrides: {},
     droneSections: {},
+    dronePins: {},
     showDroneV3Path: false,
+    dronePathStyle: { ...DEFAULT_DRONE_PATH_STYLE },
     dronePreset: 'cinematic',
     droneDistanceScale: 1.0,
     droneDynamicFov: true,
@@ -620,8 +632,8 @@ export class DualPovRenderer {
   private raceRoster?: { anchor: number; slots: number[]; offsets: number[]; key: string };
   private v3TuningKey = '';
   private sectionKeys = new Map<string,string>();
-  private previewPlan?: DroneTrackData;
-  private previewLine?: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>;
+  private pinKeys = new Map<string,string>();
+  private dronePathVisual: DronePathVisual;
   private droneRequestId = 0;
   private dronePlanningKey: string | null = null;
   private droneFailure: string | null = null;
@@ -721,6 +733,7 @@ export class DualPovRenderer {
     this.worldCamera = new THREE.PerspectiveCamera(vFov, 16 / 9, 4, 28000);
     this.scene.add(this.cameraA, this.cameraB, this.worldCamera);
     this.scene.add(this.cameraPathVisual.group);
+    this.dronePathVisual = new DronePathVisual(this.scene);
 
     // Allocate 5 run slots (A..E)
     for (let i = 0; i < MAX_RUN_SLOTS; i++) {
@@ -867,10 +880,31 @@ export class DualPovRenderer {
   }
 
   private getDronePlanConfig(): DronePlanConfig {
-    const activeRun = this.slots[this.getManualDroneSlot()]?.track?.metadata.runId;
+    const slotIdx = this.getManualDroneSlot();
+    const meta = this.slots[slotIdx]?.track?.metadata;
+    const activeRun = meta?.runId;
+    const rawSections = activeRun ? this.settings.droneSections[activeRun] : undefined;
+    const rawPins = activeRun ? this.settings.dronePins[activeRun] : undefined;
+    // In V4 First Place multi-runner race mode, race.input.ticks uses clock relativeTicks (0 = race start).
+    // Shift demo-tick sections & pins into relative clock ticks so they apply cleanly in both V3 and V4!
+    const isLeaderRace = this.leaderMode && this.getRaceRoster().slots.length > 1;
+    const tickShift = isLeaderRace && meta ? meta.runStartTick + (this.clock.offsets[slotIdx] || 0) : 0;
+    const sections =
+      rawSections && rawSections.length
+        ? tickShift !== 0
+          ? rawSections.map((s) => ({ ...s, start: Math.round(s.start - tickShift), end: Math.round(s.end - tickShift) }))
+          : rawSections
+        : undefined;
+    const pins =
+      rawPins && rawPins.length
+        ? tickShift !== 0
+          ? rawPins.map((p) => ({ ...p, tick: Math.round(p.tick - tickShift) }))
+          : rawPins
+        : undefined;
     return {
       preset: this.settings.dronePreset,
-      sections: this.settings.droneVersion === 'v3' && activeRun ? this.settings.droneSections[activeRun] : undefined,
+      sections,
+      pins,
       version: this.settings.droneVersion,
       motion: this.settings.droneV4.motion,
       v3Tuning: this.settings.droneVersion === 'v3' ? this.settings.droneV3Overrides[this.settings.dronePreset] : undefined,
@@ -891,7 +925,10 @@ export class DualPovRenderer {
       if (roster.slots.length > 1) subject = roster.key;
     }
     const tuning = this.leaderMode ? JSON.stringify(s.droneV4) : s.droneVersion === 'v4' ? s.droneV4.motion : this.v3TuningKey;
-    return `${mapName}|${subject}|${s.droneVersion}|${s.dronePreset}|${s.droneDistanceScale.toFixed(2)}|${s.droneDynamicFov ? 1 : 0}|${Math.round(s.fovDesired)}${tuning}${s.droneVersion === 'v3' ? this.sectionKeys.get(track.metadata.runId) ?? '' : ''}`;
+    const activeRun = this.slots[this.getManualDroneSlot()]?.track?.metadata.runId ?? track.metadata.runId;
+    const secKey = this.sectionKeys.get(activeRun) ?? '';
+    const pinKey = this.pinKeys.get(activeRun) ?? '';
+    return `${mapName}|${subject}|${s.droneVersion}|${s.dronePreset}|${s.droneDistanceScale.toFixed(2)}|${s.droneDynamicFov ? 1 : 0}|${Math.round(s.fovDesired)}${tuning}${secKey}${pinKey}`;
   }
 
   private previousV4Plan(key: string): DroneTrackData | undefined {
@@ -1584,6 +1621,51 @@ export class DualPovRenderer {
     this.freeYaw = pose.yaw;
     this.freePitch = Math.max(-1.52, Math.min(1.52, pose.pitch));
     this.freeCamInitialized = true;
+    this.emitHudNow();
+  }
+
+  /** Returns the current Shared-World camera position in Three.js world coordinates (works in Free, Drone, or Chase). */
+  getWorldCameraPosition(): [number, number, number] {
+    const src = this.settings.sharedCameraMode === 'freecam' && this.freeCamInitialized
+      ? this.freePos
+      : this.worldCamera.position;
+    return [
+      Math.round(src.x * 10) / 10,
+      Math.round(src.y * 10) / 10,
+      Math.round(src.z * 10) / 10,
+    ];
+  }
+
+  /** Seeks to a Drone Pin's tick and moves Free Cam to the pin aimed at the active runner. */
+  jumpToDronePin(pin: DronePin, runStartTick: number, slotIndex: number): void {
+    const slotOffset = this.clock.offsets[slotIndex] || 0;
+    const targetRelTick = pin.tick - runStartTick - slotOffset;
+    this.clock.seekRelativeTick(targetRelTick);
+    this.clock.playing = false;
+    let yaw = this.freeYaw;
+    let pitch = this.freePitch;
+    const track = this.slots[slotIndex]?.track;
+    if (track) {
+      const sample = createEmptySample();
+      track.sampleAtDemoTick(pin.tick, sample);
+      const tx = sample.originX;
+      const ty = sample.originZ + (sample.flags & 2 ? 32 : 44);
+      const tz = -sample.originY;
+      const dx = tx - pin.x;
+      const dy = ty - pin.y;
+      const dz = tz - pin.z;
+      const horiz = Math.hypot(dx, dz);
+      if (horiz > 1) {
+        yaw = Math.atan2(-dx, -dz);
+        pitch = Math.max(-1.52, Math.min(1.52, Math.atan2(dy, horiz)));
+      }
+    }
+    this.freePos.set(pin.x, pin.y, pin.z);
+    this.freeYaw = yaw;
+    this.freePitch = pitch;
+    this.freeCamInitialized = true;
+    this.settings.viewMode = 'shared-world';
+    this.settings.sharedCameraMode = 'freecam';
     this.emitHudNow();
   }
 
@@ -2320,7 +2402,10 @@ export class DualPovRenderer {
     const colorsChanged = partial.slotColors !== undefined;
     const refChanged = partial.refSlot !== undefined && partial.refSlot !== this.settings.refSlot;
     if (partial.droneSections && partial.droneSections !== this.settings.droneSections) {
-      this.sectionKeys = new Map(Object.entries(partial.droneSections).map(([run,list])=>[run,'|'+JSON.stringify(list)]));
+      this.sectionKeys = new Map(Object.entries(partial.droneSections).map(([run,list])=>[run,'|s:'+JSON.stringify(list)]));
+    }
+    if (partial.dronePins && partial.dronePins !== this.settings.dronePins) {
+      this.pinKeys = new Map(Object.entries(partial.dronePins).map(([run,list])=>[run,'|p:'+JSON.stringify(list)]));
     }
     this.settings = { ...this.settings, ...partial };
     if (this.settings.previewScale !== oldScale && !this.resolutionLockOverride) {
@@ -3794,44 +3879,32 @@ export class DualPovRenderer {
 
   private updateDronePathPreview(): void {
     let plan: DroneTrackData | undefined;
-    if ((this.settings.showDroneV3Path || this.settings.sharedCameraMode === 'drone') &&
-      this.settings.viewMode === 'shared-world') {
+    const isShared = this.settings.viewMode === 'shared-world';
+    const slotIdx = this.getManualDroneSlot();
+    if ((this.settings.showDroneV3Path || this.settings.sharedCameraMode === 'drone') && isShared) {
       plan = this.getDisplayedDronePlan(this.getEffectiveDroneSlot());
     }
     this.world?.setOpenDoors(plan?.openDoors);
-    if (!this.settings.showDroneV3Path) plan = undefined;
-    if (this.previewPlan === plan) return;
-    this.previewPlan = plan;
-    this.clearPreviewLine();
-    if (!plan) return;
-    const vertices: number[] = [];
-    const pose = createDronePose();
-    for (let i = 1; i < plan.tickCount; i++) {
-      if (plan.segId[i] !== plan.segId[i - 1] || plan.flightCuts?.[i]) continue;
-      const start = plan.ticks[i - 1], span = plan.ticks[i] - start;
-      evaluateDroneTrack(plan, start, pose);
-      for (let sub = 1; sub <= 4; sub++) {
-        vertices.push(pose.x, pose.y, pose.z);
-        evaluateDroneTrack(plan, start + span * sub / 4, pose);
-        vertices.push(pose.x, pose.y, pose.z);
-      }
-    }
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
-    this.previewLine = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({color: 0x22d3ee}));
-    this.scene.add(this.previewLine);
-  }
-
-  private clearPreviewLine(): void {
-    if (!this.previewLine) return;
-    this.scene.remove(this.previewLine);
-    this.previewLine.geometry.dispose();
-    this.previewLine.material.dispose();
-    this.previewLine = undefined;
+    const meta = this.slots[slotIdx]?.track?.metadata;
+    const activeRun = meta?.runId;
+    const activePins = activeRun ? this.settings.dronePins[activeRun] ?? [] : [];
+    const visible =
+      isShared &&
+      !this.offlineExportActive &&
+      (this.settings.showDroneV3Path || (activePins.length > 0 && this.settings.sharedCameraMode === 'freecam'));
+    const pinTickOffset = plan?.focus && meta ? meta.runStartTick + (this.clock.offsets[slotIdx] || 0) : 0;
+    this.dronePathVisual.update(
+      this.settings.showDroneV3Path ? plan : undefined,
+      visible,
+      this.settings.dronePathStyle,
+      activePins,
+      pinTickOffset,
+      this.clock.tickRate,
+    );
   }
 
   dispose(): void {
-    this.clearPreviewLine();
+    this.dronePathVisual.dispose();
     this.cameraPathVisual.dispose();
     this.disposed = true;
     this.resizeObserver?.disconnect();

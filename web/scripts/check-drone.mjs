@@ -210,6 +210,50 @@ try {
     return Number((jumps[Math.floor(0.99 * jumps.length)] || 0).toFixed(3));
   }
 
+  // Guided Drone Pins & Section Angle Override verification (V3 & V4)
+  {
+    const N = 220, tickRate = 66.666667;
+    const gTicks = new Int32Array(N), ox = new Float32Array(N), oy = new Float32Array(N), oz = new Float32Array(N);
+    const vx = new Float32Array(N), vy = new Float32Array(N), vz = new Float32Array(N), yaw = new Float32Array(N);
+    const viewZ = new Float32Array(N), flags = new Uint32Array(N);
+    for (let i = 0; i < N; i++) {
+      gTicks[i] = 1000 + i * 2;
+      const u = i / N;
+      ox[i] = i * 16; oy[i] = 0; oz[i] = Math.sin(u * Math.PI) * 320;
+      vx[i] = 520; vy[i] = 0; vz[i] = Math.cos(u * Math.PI) * 300;
+      viewZ[i] = 68;
+    }
+    const gInput = { ticks: gTicks, tickRate, originX: ox, originY: oy, originZ: oz, velX: vx, velY: vy, velZ: vz, eyeYaw: yaw, viewOffsetZ: viewZ, flags };
+    const arenaFloor = BspCollider.build({
+      positions: Float32Array.from([-5000, -200, -5000, 5000, -200, -5000, 5000, -200, 5000, -5000, -200, 5000]),
+      indices: Uint32Array.from([0, 2, 1, 0, 3, 2]),
+      meshGroups: [{ materialId: 0, indexOffset: 0, indexCount: 6 }],
+      materials: ['dev/floor'],
+      boundsMinThree: [-5000, -500, -5000],
+      boundsMaxThree: [5000, 2000, 5000],
+    });
+    const baseCfg = { preset: 'cinematic', version: 'v4', motion: 'steady', distanceScale: 1, dynamicFov: true, baseFov: 90 };
+    const basePlan = solveDroneTrack(gInput, arenaFloor, baseCfg);
+    const midTick = gTicks[110];
+    const targetPin = { id: 'p1', tick: midTick, x: ox[110] + 40, y: oz[110] + 240, z: -oy[110] + 220, windowSec: 2.0, strength: 'strict' };
+    const guidePin = { ...targetPin, strength: 'guide' };
+    const strictPlan = solveDroneTrack(gInput, arenaFloor, { ...baseCfg, pins: [targetPin] });
+    const guidePlan = solveDroneTrack(gInput, arenaFloor, { ...baseCfg, pins: [guidePin] });
+    const abovePlan = solveDroneTrack(gInput, arenaFloor, { ...baseCfg, sections: [{ start: gTicks[70], end: gTicks[150], scale: 1, angle: 'above' }] });
+    const pBase = createDronePose(), pStrict = createDronePose(), pGuide = createDronePose(), pAbove = createDronePose();
+    evaluateDroneTrack(basePlan, midTick, pBase);
+    evaluateDroneTrack(strictPlan, midTick, pStrict);
+    evaluateDroneTrack(guidePlan, midTick, pGuide);
+    evaluateDroneTrack(abovePlan, midTick, pAbove);
+    const dBase = Math.hypot(pBase.x - targetPin.x, pBase.y - targetPin.y, pBase.z - targetPin.z);
+    const dStrict = Math.hypot(pStrict.x - targetPin.x, pStrict.y - targetPin.y, pStrict.z - targetPin.z);
+    const dGuide = Math.hypot(pGuide.x - targetPin.x, pGuide.y - targetPin.y, pGuide.z - targetPin.z);
+    assert.ok(dStrict < 40, `Strict Drone Pin should route close to pinned spot (got ${dStrict.toFixed(1)} vs base ${dBase.toFixed(1)})`);
+    assert.ok(dGuide < dBase * 0.65, `Guide Drone Pin should pull trajectory toward pinned spot (got ${dGuide.toFixed(1)} vs base ${dBase.toFixed(1)})`);
+    assert.ok(pAbove.y > oz[110] + 140, `Above section angle should keep drone elevated above runner (got y=${pAbove.y.toFixed(1)} vs runner=${(oz[110]+44).toFixed(1)})`);
+    console.log(`Passed Guided Drone Pins (base=${dBase.toFixed(1)}u -> guide=${dGuide.toFixed(1)}u -> strict=${dStrict.toFixed(1)}u) & Above angle override (y=${pAbove.y.toFixed(1)} vs runner=${(oz[110]+44).toFixed(1)}).`);
+  }
+
   // Optional read-only audit of local .syncrun files and their compiled BSP meshes.
   const cache = process.env.SYNCVIEW_CACHE || join(homedir(), '.tf2-syncview', 'cache');
   await raceChecks(vite, inFrame);

@@ -21,6 +21,8 @@ import {
 } from 'lucide-react';
 import { DroneV3Settings } from './DroneV3Settings';
 import { DroneV4Controls } from './DroneV4Controls';
+import { DronePathStyleControls, DronePinsEditor } from './DronePinsEditor';
+import type { DronePin } from '../engine/DroneV3';
 import type { ViewerSettings } from '../modes/DualPovRenderer';
 import { CameraKeyframe } from '../engine/CameraPath';
 import { DronePlanMetrics, DronePreset, DroneVersion } from '../engine/DroneCamera';
@@ -580,6 +582,8 @@ interface GhostBadgesOverlayProps {
   onSetAllRocketPovCues: (runId: string, cues: SyncCameraCue[], enableAll: boolean) => void;
   onJumpToSyncCue: (cue: SyncCameraCue) => void;
   onOpenDirector?: () => void;
+  onCaptureCameraPos?: () => [number, number, number] | null;
+  onJumpToDronePin?: (pin: DronePin, runStartTick: number, slotIndex: number) => void;
 }
 
 export const GhostBadgesOverlay: React.FC<GhostBadgesOverlayProps> = ({
@@ -643,6 +647,8 @@ export const GhostBadgesOverlay: React.FC<GhostBadgesOverlayProps> = ({
   onSetAllRocketPovCues,
   onJumpToSyncCue,
   onOpenDirector,
+  onCaptureCameraPos,
+  onJumpToDronePin,
 }) => {
   const [colorPickerSlot, setColorPickerSlot] = useState<number | null>(null);
   const [syncPickerOpen, setSyncPickerOpen] = useState(false);
@@ -1153,10 +1159,26 @@ export const GhostBadgesOverlay: React.FC<GhostBadgesOverlayProps> = ({
                     </div>
 
                     {droneVersion === 'v4' && (
-                      <DroneV4Controls settings={settings} onChange={onSettings}
-                        runner={followed?.meta.playerName} partner={slotMetas[dronePartner]?.playerName}
+                      <DroneV4Controls
+                        settings={settings}
+                        onChange={onSettings}
+                        runner={followed?.meta.playerName}
+                        partner={slotMetas[dronePartner]?.playerName}
                         solo={activeSlots.filter(s => s.meta.zoneType === followed?.meta.zoneType &&
-                          s.meta.zoneIndex === followed?.meta.zoneIndex).length < 2} />
+                          s.meta.zoneIndex === followed?.meta.zoneIndex).length < 2}
+                        run={followed?.meta}
+                        tick={
+                          followed
+                            ? followed.meta.runStartTick + relativeTick + (offsets[followed.idx] ?? 0)
+                            : undefined
+                        }
+                        onCaptureCameraPos={onCaptureCameraPos}
+                        onJumpToPin={
+                          followed && onJumpToDronePin
+                            ? (pin) => onJumpToDronePin(pin, followed.meta.runStartTick, followed.idx)
+                            : undefined
+                        }
+                      />
                     )}
                     {droneMetrics && droneStatus !== 'planning' && (
                       <div className="flex flex-wrap items-center gap-1 font-mono text-[9px]">
@@ -1357,6 +1379,12 @@ export const GhostBadgesOverlay: React.FC<GhostBadgesOverlayProps> = ({
                           followed.meta.runStartTick + relativeTick + (offsets[followed.idx] ?? 0)
                         }
                         onOpenChange={setDroneV3Open}
+                        onCaptureCameraPos={onCaptureCameraPos}
+                        onJumpToPin={
+                          onJumpToDronePin
+                            ? (pin) => onJumpToDronePin(pin, followed.meta.runStartTick, followed.idx)
+                            : undefined
+                        }
                       />
                     )}
                   </div>
@@ -1459,6 +1487,57 @@ export const GhostBadgesOverlay: React.FC<GhostBadgesOverlayProps> = ({
                     ))}
                   </div>
                 )}
+                {(() => {
+                  const targetRun = activeSlots.find((s) => s.idx === chaseSlot) ?? activeSlots[0];
+                  if (!targetRun || !onCaptureCameraPos) return null;
+                  const runPins = settings.dronePins[targetRun.meta.runId] ?? [];
+                  return (
+                    <details className="border-t border-zinc-800/90 pt-1.5">
+                      <summary className="cursor-pointer font-semibold text-amber-300">
+                        Guide Auto Drone
+                        {runPins.length > 0 ? ` (${runPins.length} pins)` : ''}
+                      </summary>
+                      <div className="mt-1.5 space-y-2">
+                        <DronePinsEditor
+                          key={targetRun.meta.runId}
+                          run={targetRun.meta}
+                          tick={targetRun.meta.runStartTick + relativeTick + (offsets[targetRun.idx] ?? 0)}
+                          pins={runPins}
+                          onSave={(list) => {
+                            const next = { ...settings.dronePins };
+                            if (list.length) next[targetRun.meta.runId] = list;
+                            else delete next[targetRun.meta.runId];
+                            onSettings({ dronePins: next });
+                          }}
+                          onCaptureCameraPos={onCaptureCameraPos}
+                          onJumpToPin={
+                            onJumpToDronePin
+                              ? (pin) => onJumpToDronePin(pin, targetRun.meta.runStartTick, targetRun.idx)
+                              : undefined
+                          }
+                          onEnsurePathVisible={() => {
+                            if (!settings.showDroneV3Path) onSettings({ showDroneV3Path: true });
+                          }}
+                        />
+                        <label className="flex cursor-pointer items-center gap-2 text-[10px] text-zinc-300">
+                          <input
+                            type="checkbox"
+                            className="accent-amber-400"
+                            checked={settings.showDroneV3Path}
+                            onChange={(e) => onSettings({ showDroneV3Path: e.target.checked })}
+                          />
+                          Show planned drone path
+                        </label>
+                        {settings.showDroneV3Path && (
+                          <DronePathStyleControls
+                            style={settings.dronePathStyle}
+                            onChange={(dronePathStyle) => onSettings({ dronePathStyle })}
+                          />
+                        )}
+                      </div>
+                    </details>
+                  );
+                })()}
               </div>
             )}
           </div>

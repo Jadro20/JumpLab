@@ -64,6 +64,7 @@ import {
 import { DEFAULT_AUDIO, DEFAULT_MASTER_VOLUME } from './engine/ReplayAudio';
 import { DEFAULT_JUMP_HUD_CONFIG, getHudAnchorStyle } from './engine/JumpHudConfig';
 import { DEFAULT_DRONE_V4 } from './engine/DroneRace';
+import { DEFAULT_DRONE_PATH_STYLE } from './engine/DroneV3';
 import { DEFAULT_POST_PROCESS_CONFIG } from './render/PostProcessPipeline';
 import { AudioSettings } from './ui/AudioSettings';
 import { MovieSequencerPanel } from './ui/MovieSequencerPanel';
@@ -181,7 +182,9 @@ export const DEFAULT_VIEWER_SETTINGS: ViewerSettings = {
   droneV4: { ...DEFAULT_DRONE_V4 },
   droneV3Overrides: {},
   droneSections: {},
+  dronePins: {},
   showDroneV3Path: false,
+  dronePathStyle: { ...DEFAULT_DRONE_PATH_STYLE },
   dronePreset: 'cinematic',
   droneDistanceScale: 1.0,
   droneDynamicFov: true,
@@ -1840,6 +1843,15 @@ export const App: React.FC = () => {
                       setAudioMixerOpen(false);
                       setSequencerOpen(false);
                       setDirectorOpen((prev) => !prev);
+                    }}
+                    onCaptureCameraPos={() => rendererRef.current?.getWorldCameraPosition() ?? null}
+                    onJumpToDronePin={(pin, runStartTick, slotIdx) => {
+                      rendererRef.current?.jumpToDronePin(pin, runStartTick, slotIdx);
+                      setViewerSettings((prev) => ({
+                        ...prev,
+                        viewMode: 'shared-world',
+                        sharedCameraMode: 'freecam',
+                      }));
                     }}
                     onChangeDroneVersion={(ver) => updateViewerSettings({ droneVersion: ver })}
                     onChangeDronePreset={(preset) => updateViewerSettings({ dronePreset: preset })}

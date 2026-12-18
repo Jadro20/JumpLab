@@ -2,7 +2,7 @@ import { DEFAULT_MASTER_VOLUME, readAudioMix } from './ReplayAudio';
 import { sanitizeJumpHudConfig } from './JumpHudConfig';
 import { finishes, sheens, weaponEffects } from '../render/WeaponSurface';
 import { MAX_RUN_SLOTS } from './MasterClock';
-import { readDroneSections, resolveV3Tuning } from './DroneV3';
+import { readDronePathStyle, readDronePins, readDroneSections, resolveV3Tuning } from './DroneV3';
 import { readDroneV4 } from './DroneRace';
 import { readGraphics } from './Performance';
 import {
@@ -369,7 +369,9 @@ export function loadSavedViewerSettings(): Partial<ViewerSettings> {
     }
     if (parsed.droneV4) out.droneV4 = readDroneV4(parsed.droneV4);
     if (typeof parsed.showDroneV3Path === 'boolean') out.showDroneV3Path = parsed.showDroneV3Path;
+    if (parsed.dronePathStyle) out.dronePathStyle = readDronePathStyle(parsed.dronePathStyle);
     if (parsed.droneSections) out.droneSections = readDroneSections(parsed.droneSections);
+    if (parsed.dronePins) out.dronePins = readDronePins(parsed.dronePins);
     if (parsed.droneV3Overrides && typeof parsed.droneV3Overrides === 'object') {
       out.droneV3Overrides = {};
       for (const preset of ['cinematic', 'tight', 'wide'] as const) {

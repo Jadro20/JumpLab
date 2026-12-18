@@ -1,19 +1,30 @@
 import { useEffect, useState } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import type { ViewerSettings } from '../modes/DualPovRenderer';
-import { resolveV3Tuning, V3_FIELDS } from '../engine/DroneV3';
+import { type DronePin, resolveV3Tuning, V3_FIELDS } from '../engine/DroneV3';
 
 import type { RunMetadata } from '../engine/RunTrack';
+import { DronePathStyleControls, DronePinsEditor } from './DronePinsEditor';
 import { DroneSectionsEditor } from './DroneSectionsEditor';
 
-export function DroneV3Settings({ settings, onChange, run, tick, onOpenChange }: {
+export function DroneV3Settings({
+  settings,
+  onChange,
+  run,
+  tick,
+  onOpenChange,
+  onCaptureCameraPos,
+  onJumpToPin,
+}: {
   run?: RunMetadata;
   tick?: number;
   settings: ViewerSettings;
   onChange: (change: Partial<ViewerSettings>) => void;
   onOpenChange?: (open: boolean) => void;
+  onCaptureCameraPos?: () => [number, number, number] | null;
+  onJumpToPin?: (pin: DronePin) => void;
 }) {
-  const [tab, setTab] = useState<'preset' | 'sections'>('preset');
+  const [tab, setTab] = useState<'preset' | 'pins' | 'sections'>('preset');
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
@@ -40,25 +51,51 @@ export function DroneV3Settings({ settings, onChange, run, tick, onOpenChange }:
   const content = (
     <>
       {run && (
-        <div className="flex gap-1 border-b border-zinc-800 pb-2">
-          {(['preset', 'sections'] as const).map((t) => (
-            <button
-              key={t}
-              type="button"
-              aria-pressed={tab === t}
-              className={
-                tab === t
-                  ? 'rounded bg-cyan-900 px-2 py-1 text-[10px] font-semibold text-cyan-100'
-                  : 'rounded px-2 py-1 text-[10px] text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200'
-              }
-              onClick={() => setTab(t)}
-            >
-              {t === 'preset' ? 'Preset · ' + preset : 'Run sections'}
-            </button>
-          ))}
+        <div className="flex flex-wrap gap-1 border-b border-zinc-800 pb-2">
+          {(['preset', 'pins', 'sections'] as const).map((t) => {
+            const pinCount = settings.dronePins[run.runId]?.length ?? 0;
+            const secCount = settings.droneSections[run.runId]?.length ?? 0;
+            return (
+              <button
+                key={t}
+                type="button"
+                aria-pressed={tab === t}
+                className={
+                  tab === t
+                    ? 'rounded bg-cyan-900 px-2 py-1 text-[10px] font-semibold text-cyan-100'
+                    : 'rounded px-2 py-1 text-[10px] text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200'
+                }
+                onClick={() => setTab(t)}
+              >
+                {t === 'preset'
+                  ? 'Preset · ' + preset
+                  : t === 'pins'
+                    ? `Pins${pinCount ? ` (${pinCount})` : ''}`
+                    : `Sections${secCount ? ` (${secCount})` : ''}`}
+              </button>
+            );
+          })}
         </div>
       )}
-      {tab === 'sections' && run ? (
+      {tab === 'pins' && run && onCaptureCameraPos ? (
+        <DronePinsEditor
+          key={run.runId}
+          run={run}
+          tick={tick ?? run.runStartTick}
+          pins={settings.dronePins[run.runId] ?? []}
+          onSave={(list) => {
+            const next = { ...settings.dronePins };
+            if (list.length) next[run.runId] = list;
+            else delete next[run.runId];
+            onChange({ dronePins: next });
+          }}
+          onCaptureCameraPos={onCaptureCameraPos}
+          onJumpToPin={onJumpToPin}
+          onEnsurePathVisible={() => {
+            if (!settings.showDroneV3Path) onChange({ showDroneV3Path: true });
+          }}
+        />
+      ) : tab === 'sections' && run ? (
         <DroneSectionsEditor
           key={run.runId}
           run={run}
@@ -108,6 +145,12 @@ export function DroneV3Settings({ settings, onChange, run, tick, onOpenChange }:
             />
             Show planned path in Shared Race (also visible in Freecam)
           </label>
+          {settings.showDroneV3Path && (
+            <DronePathStyleControls
+              style={settings.dronePathStyle}
+              onChange={(dronePathStyle) => onChange({ dronePathStyle })}
+            />
+          )}
           <p className="my-1.5 text-[10px] leading-snug text-zinc-400">
             Distances are in Source units at 1× follow distance. Wall comfort adapts to passage width. An orbit angle of 0° follows from behind.
           </p>

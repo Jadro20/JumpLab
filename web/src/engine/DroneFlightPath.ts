@@ -2,7 +2,7 @@ import { BspCollider, createClosestPointHit, createRayHit, TRI_BLOCK_LOS, TRI_CO
 import type { DronePose } from './DroneCamera';
 import type { DroneRouteGuide } from './DroneRouteGuide';
 import { crowdClearance, type RaceFrame } from './DroneRace';
-import { planContinuousFlight } from './ContinuousDroneFlight';
+import { type ContinuousFlightGuidance, planContinuousFlight } from './ContinuousDroneFlight';
 import type { DroneMotion } from './DroneMotion';
 import { DroneV3Tuning, V3_PLAYER_CLEARANCE } from './DroneV3';
 
@@ -68,7 +68,7 @@ export function repairDroneFlight(
   collider: BspCollider, start: number, x: Float32Array, y: Float32Array, z: Float32Array,
   tx: Float32Array, ty: Float32Array, tz: Float32Array, time: Float32Array, cuts: Uint8Array,
   smoothEdges?: Uint8Array, v3?: DroneV3Tuning, guide?: DroneRouteGuide, v4 = false, race?: RaceFrame[],
-  motion: DroneMotion = 'steady',
+  motion: DroneMotion = 'steady', guidance?: ContinuousFlightGuidance,
 ): void {
   const n = x.length;
   const hit = createClosestPointHit();
@@ -106,7 +106,7 @@ export function repairDroneFlight(
   }
 
   if (v3) {
-    planContinuousFlight(collider, start, x, y, z, tx, ty, tz, time, v3, guide, race, v4);
+    planContinuousFlight(collider, start, x, y, z, tx, ty, tz, time, v3, guide, race, v4, guidance);
   } else {
     repairWindows();
   }
