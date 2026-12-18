@@ -14,6 +14,7 @@ import {
 } from '../engine/BspCollider';
 import { CameraKeyframe, evaluateCameraPath } from '../engine/CameraPath';
 import { waitForCapture } from '../engine/ExportReadiness';
+import type { BurnInFrameData } from '../engine/ExportHudBurnIn';
 import { previewRatio, type Graphics } from '../engine/Performance';
 import {
   applyRocketPovOverlay,
@@ -2423,6 +2424,93 @@ export class DualPovRenderer {
 
   getLoadedMapName(): string | null {
     return this.world?.manifest.mapName ?? null;
+  }
+
+  /**
+   * Builds a lightweight snapshot for the 2D export/thumbnail HUD burn-in compositor.
+   * Scales 3D-projected nametag coordinates directly into `(targetWidth, targetHeight)`.
+   */
+  getBurnInFrameData(targetWidth: number, targetHeight: number): BurnInFrameData {
+    this.renderer.getSize(_sizeVec);
+    const fullW = Math.max(1, Math.floor(_sizeVec.x) || this.canvas.width || targetWidth);
+    const fullH = Math.max(1, Math.floor(_sizeVec.y) || this.canvas.height || targetHeight);
+    const sx = targetWidth / fullW;
+    const sy = targetHeight / fullH;
+
+    const refSlot = this.getEffectiveRefSlot();
+    let focusSlot = refSlot;
+    if (this.settings.viewMode === 'pov-ghost' && this.slots[this.settings.povSlot]?.track) {
+      focusSlot = this.settings.povSlot;
+    } else if (
+      this.settings.viewMode === 'shared-world' &&
+      (this.settings.sharedCameraMode === 'chase' || this.settings.sharedCameraMode === 'drone') &&
+      this.slots[this.settings.chaseSlot]?.track
+    ) {
+      focusSlot =
+        this.settings.sharedCameraMode === 'drone'
+          ? this.getEffectiveDroneSlot()
+          : this.settings.chaseSlot;
+    } else if (
+      this.settings.viewMode === 'dual-pov' &&
+      this.settings.layout === 'single-b' &&
+      this.slots[1]?.track
+    ) {
+      focusSlot = 1;
+    }
+
+    const focusStats = this.slots[focusSlot]?.stats;
+    const focusRelTick = this.clock.relativeTick + (this.clock.offsets[focusSlot] || 0);
+    const recentShotEvent =
+      this.settings.showShotCadenceHud && focusStats
+        ? findRecentShotEvent(focusStats.shotEvents, focusRelTick, 150)
+        : null;
+
+    const liveTimeGaps: (number | null)[] = new Array(this.slots.length).fill(null);
+    for (let i = 0; i < this.slots.length; i++) {
+      const s = this.slots[i];
+      if (s.track) {
+        const relTick = this.clock.relativeTick + (this.clock.offsets[i] || 0);
+        liveTimeGaps[i] = lookupTimeGapSec(s.comparison, relTick);
+      }
+    }
+
+    const scaledBadges: ProjectedGhostBadge[] =
+      Math.abs(sx - 1) < 0.001 && Math.abs(sy - 1) < 0.001
+        ? this.latestBadges
+        : this.latestBadges.map((b) => ({
+            ...b,
+            x: Math.round(b.x * sx),
+            y: Math.round(b.y * sy),
+          }));
+
+    return {
+      viewMode: this.settings.viewMode,
+      layout: this.settings.layout,
+      povSlot: this.settings.povSlot,
+      refSlot,
+      focusSlot,
+      slotMetas: this.slots.map((s) => s.track?.metadata ?? null),
+      slotColors: [...this.settings.slotColors],
+      states: this.slots.map((s) => ({ ...s.sample })),
+      telemetry: this.slots.map((s) => ({
+        ...s.telemetrySample,
+        keys: { ...s.telemetrySample.keys },
+        speedo: { ...s.telemetrySample.speedo },
+      })),
+      liveTimeGaps,
+      relativeTick: this.clock.relativeTick,
+      offsets: [...this.clock.offsets],
+      tickRate: this.clock.tickRate,
+      jumpHud: this.settings.jumpHud,
+      showSpeedoHeighto: this.settings.showSpeedoHeighto,
+      showInputKeys: this.settings.showInputKeys,
+      showShotCadenceHud: this.settings.showShotCadenceHud,
+      nametagScale: this.settings.nametagScale,
+      nametagCompact: this.settings.nametagCompact,
+      recentShotEvent,
+      recentShotSlot: focusSlot,
+      badges: scaledBadges,
+    };
   }
 
   resize(): void {

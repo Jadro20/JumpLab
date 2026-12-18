@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   BarChart3, Bookmark, ChevronDown, ChevronRight, Circle, Columns2, Crosshair,
-  FolderOpen, Ghost, Globe, HelpCircle, Layers, Settings, Sparkles, Video, Volume2, VolumeX,
+  FolderOpen, Ghost, Globe, HelpCircle, Layers, ListOrdered, Settings, Sparkles, Video, Volume2, VolumeX,
 } from 'lucide-react';
 import type { UpdateInfo } from './api';
 import type { ViewerSettings } from '../modes/DualPovRenderer';
@@ -35,6 +35,9 @@ interface Props {
   fps?: number;
   hideHud: boolean;
   toggleHud: () => void;
+  showStandings?: boolean;
+  toggleStandings?: () => void;
+  activeSlotCount?: number;
   updateInfo?: UpdateInfo | null;
   onOpenUpdateDetails?: () => void;
 }
@@ -45,8 +48,8 @@ export const replayModes = [
   ['shared-world', Globe, 'Shared Race', 'Use Drone, Chase or Free camera to watch the runners together'],
 ] as const;
 
-function ViewMenu({ settings, change, openSettings, hideHud, toggleHud }: Pick<Props,
-  'settings' | 'change' | 'openSettings' | 'hideHud' | 'toggleHud'>) {
+function ViewMenu({ settings, change, openSettings, hideHud, toggleHud, showStandings, toggleStandings }: Pick<Props,
+  'settings' | 'change' | 'openSettings' | 'hideHud' | 'toggleHud' | 'showStandings' | 'toggleStandings'>) {
   const [open, setOpen] = useState(false);
   const lastChamsMode = useRef<GhostChamsMode>('normal');
   if (settings.ghostChamsMode !== 'standard') {
@@ -100,6 +103,9 @@ function ViewMenu({ settings, change, openSettings, hideHud, toggleHud }: Pick<P
         {link('drone','Drone settings')}
         {link('performance','Performance')}
         <label><input type="checkbox" checked={!hideHud} onChange={toggleHud}/> Show HUD <kbd>H</kbd></label>
+        {toggleStandings && (
+          <label><input type="checkbox" checked={Boolean(showStandings)} onChange={toggleStandings}/> Race Standings Tower</label>
+        )}
       </div>
       <div>
         {link('models', 'Player models & chams')}
@@ -163,6 +169,18 @@ export function ReplayToolbar(props: Props) {
       {props.mapName && <span title={props.mapName}>{props.mapName}</span>}
       {hasRuns && <small>{props.fps} FPS</small>}
     </div>
+    {hasRuns && props.toggleStandings && (props.activeSlotCount ?? 0) > 1 && (
+      <button
+        type="button"
+        className="toolbar-button"
+        aria-label="Standings Tower"
+        aria-pressed={Boolean(props.showStandings)}
+        title="Toggle F1-style Live Race Standings Tower"
+        onClick={props.toggleStandings}
+      >
+        <ListOrdered size={15}/><span>Standings</span>
+      </button>
+    )}
     {hasRuns && <button className="toolbar-button" aria-label="Run Recap" title="Run Recap and time-loss analysis" onClick={props.onRecap}>
       <BarChart3 size={16}/><span>Recap</span>
     </button>}

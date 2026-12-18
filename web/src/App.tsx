@@ -41,6 +41,7 @@ import {
 } from './ui/api';
 import { BookmarksModal } from './ui/BookmarksModal';
 import { ExportModal, LiveRecordLaunchConfig } from './ui/ExportModal';
+import { RaceStandingsTower } from './ui/RaceStandingsTower';
 import {
   GhostBadges3DLayer,
   GhostBadgesOverlay,
@@ -237,6 +238,24 @@ export const App: React.FC = () => {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [webglContextLost, setWebglContextLost] = useState(false);
   const [hideHud, setHideHud] = useState(false);
+  const [showStandingsTower, setShowStandingsTower] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('jumplab.standingsTower.v1') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const toggleStandingsTower = useCallback(() => {
+    setShowStandingsTower((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('jumplab.standingsTower.v1', next ? 'true' : 'false');
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }, []);
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSec, setRecordingSec] = useState(0);
   const [toastInfo, setToastInfo] = useState<string | null>(null);
@@ -938,6 +957,8 @@ export const App: React.FC = () => {
           bitrateMbps: cfg.bitrateMbps,
           codec: cfg.codec,
           includeWatermark: cfg.includeWatermark,
+          burnIn: cfg.burnIn,
+          getBurnInFrameData: (w: number, h: number) => engine.getBurnInFrameData(w, h),
           onFailure: () => {
             if (loopRecordRef.current.active) void stopRecordingClip();
           },
@@ -1540,6 +1561,8 @@ export const App: React.FC = () => {
         onExport={handleExportButtonClick} recording={isRecording} recordingSec={recordingSec}
         hasRuns={hasRuns} mapName={hud?.mapName} fps={hud?.fps}
         hideHud={hideHud} toggleHud={() => setHideHud(prev => !prev)}
+        showStandings={showStandingsTower} toggleStandings={toggleStandingsTower}
+        activeSlotCount={hud?.activeSlotCount ?? 0}
         updateInfo={activeUpdateNotice}
         onOpenUpdateDetails={() => setUpdateModalOpen(true)}
       />
@@ -1643,6 +1666,38 @@ export const App: React.FC = () => {
                   setToastInfo(`Sync Lab selected #${slotIdx + 1} ${name} — drag slider or tap [ / ] to align`);
                 }}
               />
+              {showStandingsTower && hud.activeSlotCount > 0 && (
+                <div
+                  className="pointer-events-none absolute right-3 z-30"
+                  style={{ top: viewerSettings.viewMode === 'dual-pov' ? 68 : 12 }}
+                >
+                  <RaceStandingsTower
+                    slotMetas={slotMetas}
+                    slotColors={viewerSettings.slotColors}
+                    states={hud.states}
+                    liveTimeGaps={hud.liveTimeGaps}
+                    relativeTick={hud.clock.relativeTick}
+                    offsets={hud.clock.offsets}
+                    tickRate={hud.clock.tickRate}
+                    refSlot={activeRefSlot}
+                    focusSlot={
+                      viewerSettings.viewMode === 'pov-ghost'
+                        ? viewerSettings.povSlot
+                        : viewerSettings.sharedCameraMode === 'drone'
+                          ? hud.droneFocus
+                          : viewerSettings.chaseSlot
+                    }
+                    onFocusSlot={(idx) => {
+                      if (viewerSettings.viewMode === 'pov-ghost') {
+                        updateViewerSettings({ povSlot: idx });
+                      } else if (viewerSettings.viewMode === 'shared-world') {
+                        updateViewerSettings({ chaseSlot: idx });
+                      }
+                    }}
+                    onClose={toggleStandingsTower}
+                  />
+                </div>
+              )}
             </>
           )}
 

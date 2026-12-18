@@ -1042,3 +1042,113 @@ button.library-row:hover, .library-all:hover { background: #22242b; }
   background: #ffffff;
   box-shadow: 0 0 6px rgba(255, 255, 255, 0.9);
 }
+
+/* F1-style Live Race Standings Tower */
+.race-standings-tower {
+  width: 248px;
+  max-height: min(62vh, 420px);
+  overflow: hidden;
+  border-radius: 10px;
+  border: 1px solid rgba(63, 63, 70, 0.9);
+  background: rgba(9, 9, 11, 0.88);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(8px);
+  color: #f4f4f5;
+  display: flex;
+  flex-direction: column;
+}
+.race-standings-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px 6px 0;
+  border-bottom: 1px solid rgba(39, 39, 42, 0.9);
+  background: rgba(24, 24, 27, 0.95);
+}
+.race-standings-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 800 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  letter-spacing: 0.08em;
+  color: #fbbf24;
+}
+.race-standings-accent {
+  display: inline-block;
+  width: 3px;
+  height: 14px;
+  border-radius: 0 2px 2px 0;
+  background: #f59e0b;
+}
+.race-standings-title small {
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+  font-size: 9px;
+}
+.race-standings-body {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 2px 0;
+}
+.race-standings-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 20px 3px minmax(0, 1fr) 52px 36px;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 5px 6px;
+  text-align: left;
+  font: 600 11px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  transition: background 120ms ease;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.race-standings-row:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+.race-standings-row.is-focused {
+  background: rgba(245, 158, 11, 0.14);
+}
+.race-standings-rank {
+  text-align: center;
+  font: 900 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+.race-standings-swatch {
+  width: 3px;
+  height: 13px;
+  border-radius: 1.5px;
+}
+.race-standings-name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: #f4f4f5;
+}
+.race-standings-delta {
+  text-align: right;
+  font: 700 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+.race-standings-speed {
+  text-align: right;
+  font: 600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  color: #d4d4d8;
+}
+.race-standings-progress {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  pointer-events: none;
+}

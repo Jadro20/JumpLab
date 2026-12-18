@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Camera,
   Check,
   CheckCircle2,
   Circle,
   Clapperboard,
   Copy,
   Film,
+  Layers,
   Loader2,
   Sparkles,
   Volume2,
@@ -17,11 +19,16 @@ import {
   LiveRecordOptions,
 } from '../engine/ClipRecorder';
 import {
-  loadExportWatermarkPreference,
-  saveExportWatermarkPreference,
+  ExportBurnInOptions,
+  loadExportSettings,
+  saveExportSettings,
+} from '../engine/ExportHudBurnIn';
+import {
   YOUTUBE_CREDIT_TEXT,
 } from '../engine/ExportWatermark';
 import {
+  capturePngThumbnail,
+  checkH264WebCodecsSupport,
   checkWebCodecsSupport,
   computeExportBitrateMbps,
   EXPORT_RESOLUTION_PRESETS,
@@ -38,6 +45,7 @@ import {
   StudioExportOptions,
   StudioExportProgress,
   StudioExportResult,
+  ThumbnailCaptureResult,
 } from '../engine/StudioExporter';
 import { DualPovRenderer, HudFrameSnapshot } from '../modes/DualPovRenderer';
 
@@ -90,33 +98,39 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
   const [tab, setTab] = useState<'studio' | 'live'>(webCodecs.video ? 'studio' : 'live');
 
-  // Studio Render settings (defaults tuned for YouTube 1440p60 VP9 tier!)
-  const [resolution, setResolution] = useState<ExportResolutionPreset>('1440p');
-  const [fps, setFps] = useState<ExportFps>(60);
-  const [codec, setCodec] = useState<ExportCodec>('vp9');
-  const [quality, setQuality] = useState<ExportQualityTier>('high');
-  const [renderScale, setRenderScale] = useState<ExportRenderScale>(1);
+  // Persisted export preferences (loaded once from localStorage)
+  const initialPrefs = useMemo(() => loadExportSettings(), []);
+  const [resolution, setResolution] = useState<ExportResolutionPreset>(initialPrefs.resolution);
+  const [fps, setFps] = useState<ExportFps>(initialPrefs.fps);
+  const [codec, setCodec] = useState<ExportCodec>(initialPrefs.codec);
+  const [quality, setQuality] = useState<ExportQualityTier>(initialPrefs.quality);
+  const [renderScale, setRenderScale] = useState<ExportRenderScale>(initialPrefs.renderScale);
   const [rangeMode, setRangeMode] = useState<ExportRangeMode>(hasLoop ? 'loop' : 'full');
-  const [includeLeadIn, setIncludeLeadIn] = useState<boolean>(false);
+  const [includeLeadIn, setIncludeLeadIn] = useState<boolean>(initialPrefs.includeLeadIn);
   const [customStartSec, setCustomStartSec] = useState<number>(0);
   const [customEndSec, setCustomEndSec] = useState<number>(10);
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
-  const [includeAudio, setIncludeAudio] = useState<boolean>(true);
+  const [includeAudio, setIncludeAudio] = useState<boolean>(initialPrefs.includeAudio);
   const [motionBlurSamples, setMotionBlurSamples] = useState<MotionBlurSamples>(1);
   const [motionBlurShutterAngle, setMotionBlurShutterAngle] = useState<MotionBlurShutterAngle>(180);
-  const [includeWatermark, setIncludeWatermark] = useState<boolean>(() =>
-    loadExportWatermarkPreference(),
-  );
+  const [includeWatermark, setIncludeWatermark] = useState<boolean>(initialPrefs.includeWatermark);
+  const [burnIn, setBurnIn] = useState<ExportBurnInOptions>(initialPrefs.burnIn);
+  const [thumbnailBurnIn, setThumbnailBurnIn] = useState<boolean>(initialPrefs.thumbnailBurnIn);
   const [copiedCredit, setCopiedCredit] = useState<boolean>(false);
+  const [h264Supported, setH264Supported] = useState<boolean | null>(null);
 
   // Quick Live Record settings
-  const [liveResolution, setLiveResolution] = useState<'viewport' | '1080p' | '1440p'>('1440p');
-  const [liveFps, setLiveFps] = useState<30 | 60>(60);
-  const [liveBitrateMbps, setLiveBitrateMbps] = useState<number>(28);
-  const [liveCodec, setLiveCodec] = useState<LiveRecordCodec>('auto');
+  const [liveResolution, setLiveResolution] = useState<'viewport' | '1080p' | '1440p'>(
+    initialPrefs.liveResolution,
+  );
+  const [liveFps, setLiveFps] = useState<30 | 60>(initialPrefs.liveFps);
+  const [liveBitrateMbps, setLiveBitrateMbps] = useState<number>(initialPrefs.liveBitrateMbps);
+  const [liveCodec, setLiveCodec] = useState<LiveRecordCodec>(initialPrefs.liveCodec);
 
   // Active render state
   const [rendering, setRendering] = useState(false);
+  const [capturingThumb, setCapturingThumb] = useState(false);
+  const [thumbResult, setThumbResult] = useState<ThumbnailCaptureResult | null>(null);
   const [liveStatus, setLiveStatus] = useState('');
   const [progress, setProgress] = useState<StudioExportProgress | null>(null);
   const [lastResult, setLastResult] = useState<StudioExportResult | null>(null);
@@ -124,11 +138,59 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const abortRef = useRef<AbortController | null>(null);
   useEffect(() => () => abortRef.current?.abort(), []);
 
+  // Persist export modal settings whenever any user preference changes
+  useEffect(() => {
+    saveExportSettings({
+      resolution,
+      fps,
+      codec,
+      quality,
+      renderScale,
+      includeAudio,
+      includeLeadIn,
+      includeWatermark,
+      burnIn: { ...burnIn, watermark: includeWatermark },
+      thumbnailBurnIn,
+      liveResolution,
+      liveFps,
+      liveBitrateMbps,
+      liveCodec,
+    });
+  }, [
+    resolution,
+    fps,
+    codec,
+    quality,
+    renderScale,
+    includeAudio,
+    includeLeadIn,
+    includeWatermark,
+    burnIn,
+    thumbnailBurnIn,
+    liveResolution,
+    liveFps,
+    liveBitrateMbps,
+    liveCodec,
+  ]);
+
+  // Probe H.264 MP4 WebCodecs availability when modal opens
+  useEffect(() => {
+    if (!open || !webCodecs.video) return;
+    let cancelled = false;
+    checkH264WebCodecsSupport(1920, 1080, 60).then((ok) => {
+      if (!cancelled) setH264Supported(ok);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, webCodecs.video]);
+
   // Sample playback settings on entry. Studio temporarily changes the clock while encoding.
   useEffect(() => {
     if (!open) return;
     setErrorMsg(null);
     setLastResult(null);
+    setThumbResult(null);
     setRangeMode(hasLoop ? 'loop' : 'full');
     setCustomStartSec(Math.max(0, Math.round(Math.max(0, minTimeSec) * 10) / 10));
     setCustomEndSec(Math.round(maxTimeSec * 10) / 10);
@@ -176,6 +238,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     abortRef.current = ac;
 
     setProgress(null);
+    const effectiveBurnIn: ExportBurnInOptions = { ...burnIn, watermark: includeWatermark };
     const opts: StudioExportOptions = {
       resolution,
       fps,
@@ -191,6 +254,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       includeWatermark,
       motionBlurSamples,
       motionBlurShutterAngle,
+      burnIn: effectiveBurnIn,
     };
 
     try {
@@ -213,8 +277,36 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     abortRef.current?.abort();
   };
 
+  const handleCapture4kThumbnail = async () => {
+    if (!engine || rendering || capturingThumb) return;
+    setErrorMsg(null);
+    setThumbResult(null);
+    setCapturingThumb(true);
+    try {
+      const burnOpts: ExportBurnInOptions = thumbnailBurnIn
+        ? { ...burnIn, watermark: includeWatermark }
+        : {
+            jumpHud: false,
+            dualPovReadouts: false,
+            nametags: false,
+            standingsTower: false,
+            watermark: includeWatermark,
+          };
+      const res = await capturePngThumbnail(engine, {
+        width: 3840,
+        height: 2160,
+        burnIn: burnOpts,
+      });
+      setThumbResult(res);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCapturingThumb(false);
+    }
+  };
+
   const handleLaunchLive = async () => {
-    if (!engine || rendering) return;
+    if (!engine || rendering || capturingThumb) return;
     const ac = new AbortController();
     abortRef.current = ac;
     setRendering(true);
@@ -226,7 +318,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       await engine.prepareCapture(tick, true, setLiveStatus, ac.signal);
       ac.signal.throwIfAborted();
       onStartLiveRecord({
-        resolution: liveResolution, fps: liveFps, bitrateMbps: liveBitrateMbps, codec: liveCodec, includeWatermark,
+        resolution: liveResolution,
+        fps: liveFps,
+        bitrateMbps: liveBitrateMbps,
+        codec: liveCodec,
+        includeWatermark,
+        burnIn: { ...burnIn, watermark: includeWatermark },
       });
       onClose();
     } catch (err) {
@@ -239,8 +336,66 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
   const handleToggleWatermark = (checked: boolean) => {
     setIncludeWatermark(checked);
-    saveExportWatermarkPreference(checked);
+    setBurnIn((prev) => ({ ...prev, watermark: checked }));
   };
+
+  const toggleBurnInKey = (key: keyof Omit<ExportBurnInOptions, 'watermark'>) => {
+    setBurnIn((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const burnInCard = (
+    <div className="space-y-2 rounded-lg border border-zinc-800 bg-zinc-900/60 p-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="flex items-center gap-1.5 font-semibold text-zinc-200">
+          <Layers className="h-3.5 w-3.5 text-amber-400" />
+          Burn-In Overlays
+        </span>
+        <span className="text-[10px] text-zinc-400">Saved automatically</span>
+      </div>
+      <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px] text-zinc-300">
+        <label className="flex cursor-pointer items-center gap-2">
+          <input
+            type="checkbox"
+            disabled={rendering || capturingThumb}
+            checked={burnIn.jumpHud}
+            onChange={() => toggleBurnInKey('jumpHud')}
+            className="accent-amber-500"
+          />
+          <span>JumpHUD (Speedo, Keys, Crosshair)</span>
+        </label>
+        <label className="flex cursor-pointer items-center gap-2">
+          <input
+            type="checkbox"
+            disabled={rendering || capturingThumb}
+            checked={burnIn.dualPovReadouts}
+            onChange={() => toggleBurnInKey('dualPovReadouts')}
+            className="accent-amber-500"
+          />
+          <span>Dual POV / Runner Readouts</span>
+        </label>
+        <label className="flex cursor-pointer items-center gap-2">
+          <input
+            type="checkbox"
+            disabled={rendering || capturingThumb}
+            checked={burnIn.nametags}
+            onChange={() => toggleBurnInKey('nametags')}
+            className="accent-amber-500"
+          />
+          <span>3D Runner Nametags</span>
+        </label>
+        <label className="flex cursor-pointer items-center gap-2">
+          <input
+            type="checkbox"
+            disabled={rendering || capturingThumb}
+            checked={burnIn.standingsTower}
+            onChange={() => toggleBurnInKey('standingsTower')}
+            className="accent-amber-500"
+          />
+          <span>Live Race Standings Tower</span>
+        </label>
+      </div>
+    </div>
+  );
 
   const handleCopyYoutubeCredit = () => {
     navigator.clipboard?.writeText(YOUTUBE_CREDIT_TEXT).catch(() => {});
@@ -410,20 +565,29 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 </div>
 
                 <div className="space-y-1.5">
-                  <span className="font-semibold text-zinc-300">Codec</span>
-                  <div className="grid grid-cols-2 gap-1">
+                  <span className="font-semibold text-zinc-300">Codec / Format</span>
+                  <div className="grid grid-cols-3 gap-1">
                     {(
                       [
-                        { id: 'vp9', label: 'VP9' },
-                        { id: 'av1', label: 'AV1' },
+                        { id: 'vp9', label: 'VP9', title: 'YouTube VP9 WebM (Opus audio)' },
+                        { id: 'av1', label: 'AV1', title: 'AV1 WebM (Opus audio)' },
+                        {
+                          id: 'h264-mp4',
+                          label: 'MP4',
+                          title:
+                            h264Supported === false
+                              ? 'H.264 unavailable in this browser — auto-falls back to VP9 WebM'
+                              : 'H.264 MP4 (AAC audio, universal playback)',
+                        },
                       ] as const
                     ).map((c) => (
                       <button
                         key={c.id}
                         type="button"
-                        disabled={rendering}
+                        disabled={rendering || capturingThumb}
+                        title={c.title}
                         onClick={() => setCodec(c.id)}
-                        className={`rounded-md border py-1 font-mono text-[11px] transition ${
+                        className={`rounded-md border py-1 font-mono text-[10px] transition ${
                           codec === c.id
                             ? 'border-amber-500 bg-amber-500/20 text-amber-200'
                             : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-700'
@@ -661,18 +825,72 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 <label className="flex cursor-pointer items-center gap-2 text-zinc-200">
                   <input
                     type="checkbox"
-                    disabled={rendering || !webCodecs.audio}
+                    disabled={rendering || capturingThumb || !webCodecs.audio}
                     checked={includeAudio && webCodecs.audio}
                     onChange={(e) => setIncludeAudio(e.target.checked)}
                     className="accent-amber-500"
                   />
                   <Volume2 className="h-3.5 w-3.5 text-amber-400" />
-                  <span>Include TF2 Audio (48 kHz Opus)</span>
+                  <span>
+                    Include TF2 Audio ({codec === 'h264-mp4' ? '48 kHz AAC' : '48 kHz Opus'})
+                  </span>
                 </label>
                 <span className="font-mono text-[11px] text-zinc-400">
                   {formatClipTime(clipDurationSec)} · {estFrames.toLocaleString()} frames
                 </span>
               </div>
+
+              {codec === 'h264-mp4' && h264Supported === false && (
+                <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-200">
+                  Native H.264 encoder is unavailable in this browser — export will automatically
+                  fall back to <strong>VP9 WebM</strong>.
+                </div>
+              )}
+
+              {burnInCard}
+
+              {/* 4K PNG Thumbnail Capture */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-900/60 px-3 py-2">
+                <label className="flex cursor-pointer items-center gap-2 text-[11px] text-zinc-300">
+                  <input
+                    type="checkbox"
+                    disabled={rendering || capturingThumb}
+                    checked={thumbnailBurnIn}
+                    onChange={(e) => setThumbnailBurnIn(e.target.checked)}
+                    className="accent-amber-500"
+                  />
+                  <span>Burn in selected HUD overlays on 4K PNG</span>
+                </label>
+                <button
+                  type="button"
+                  disabled={!engine || rendering || capturingThumb}
+                  onClick={handleCapture4kThumbnail}
+                  className="flex shrink-0 items-center gap-1.5 rounded-md border border-amber-500/50 bg-amber-500/15 px-3 py-1.5 text-[11px] font-semibold text-amber-200 transition hover:bg-amber-500/25 disabled:opacity-40"
+                >
+                  {capturingThumb ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Capturing 4K…
+                    </>
+                  ) : (
+                    <>
+                      <Camera className="h-3.5 w-3.5" />
+                      Capture 4K PNG Thumbnail
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {thumbResult && !capturingThumb && (
+                <div className="flex items-center gap-2 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-200">
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                  <span>
+                    Saved <strong>{thumbResult.filename}</strong> ({thumbResult.width}×
+                    {thumbResult.height} · {formatBytes(thumbResult.sizeBytes)}
+                    {thumbResult.withBurnIn ? ' · with HUD burn-in' : ' · clean frame'})
+                  </span>
+                </div>
+              )}
 
               {creditCard}
 
@@ -713,11 +931,18 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                     <div className="font-semibold">Downloaded {lastResult.filename}</div>
                     <div className="font-mono text-[10px] text-emerald-300/80">
                       {lastResult.width}×{lastResult.height} @ {lastResult.fps} FPS ·{' '}
-                      {lastResult.codecLabel} · {lastResult.colorSpaceLabel} ·{' '}
-                      {formatBytes(lastResult.sizeBytes)}
-                      {lastResult.hasAudio ? ' · Opus Audio' : ' · Video only'} · rendered in{' '}
-                      {lastResult.renderDurationSec.toFixed(1)}s
+                      {lastResult.codecLabel} · {lastResult.container.toUpperCase()} ·{' '}
+                      {lastResult.colorSpaceLabel} · {formatBytes(lastResult.sizeBytes)}
+                      {lastResult.hasAudio
+                        ? lastResult.container === 'mp4'
+                          ? ' · AAC Audio'
+                          : ' · Opus Audio'
+                        : ' · Video only'}{' '}
+                      · rendered in {lastResult.renderDurationSec.toFixed(1)}s
                     </div>
+                    {lastResult.note && (
+                      <div className="text-[10px] text-amber-300">{lastResult.note}</div>
+                    )}
                   </div>
                 </div>
               )}
@@ -873,6 +1098,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 </div>
               </div>
 
+              {burnInCard}
               {creditCard}
               </fieldset>
               {rendering && <p role="status" className="text-xs text-amber-300">{liveStatus}</p>}
