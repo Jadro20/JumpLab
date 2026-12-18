@@ -814,6 +814,7 @@ export async function exportMovieSequence(
     height,
     fps,
     codecLabel: picked.codecLabel,
+    container: 'webm',
     colorSpaceLabel: formatColorSpaceLabel(colorMeta),
     hasAudio: audioTrackConfig !== null,
     renderDurationSec,
