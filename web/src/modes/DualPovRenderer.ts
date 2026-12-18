@@ -1636,14 +1636,12 @@ export class DualPovRenderer {
     ];
   }
 
-  /** Copies the active worldCamera position & orientation into Free Cam so switching from Drone/Chase never teleports. */
-  syncFreeCamToCurrentCamera(): void {
-    this.freePos.copy(this.worldCamera.position);
-    const prevOrder = this.worldCamera.rotation.order;
-    this.worldCamera.rotation.order = 'YXZ';
-    this.freeYaw = this.worldCamera.rotation.y;
-    this.freePitch = Math.max(-1.52, Math.min(1.52, this.worldCamera.rotation.x));
-    this.worldCamera.rotation.order = prevOrder;
+  /** Copies a camera's exact world position & orientation (via quaternion -> YXZ Euler) into Free Cam so switching never teleports or snaps orientation. */
+  syncFreeCamToCurrentCamera(sourceCam: THREE.Camera = this.worldCamera): void {
+    this.freePos.copy(sourceCam.position);
+    _pathEuler.setFromQuaternion(sourceCam.quaternion, 'YXZ');
+    this.freeYaw = _pathEuler.y;
+    this.freePitch = Math.max(-1.52, Math.min(1.52, _pathEuler.x));
     this.freeCamInitialized = true;
   }
 
@@ -2537,20 +2535,25 @@ export class DualPovRenderer {
       document.exitPointerLock?.();
     }
 
-    // Entering shared-world for the first time snaps free-cam right behind Run A (or first valid run)
-    if (prevMode !== 'shared-world' && this.settings.viewMode === 'shared-world' && !this.freeCamInitialized) {
+    // Entering Free Cam from POV/Dual-POV or from Drone/Chase inherits the exact current camera position & orientation!
+    if (this.settings.viewMode === 'shared-world' && this.settings.sharedCameraMode === 'freecam') {
+      if (prevMode !== 'shared-world') {
+        const srcCam =
+          prevMode === 'dual-pov' && this.settings.layout === 'single-b'
+            ? this.cameraB
+            : this.cameraA;
+        if (srcCam.position.lengthSq() > 0.001) {
+          this.syncFreeCamToCurrentCamera(srcCam);
+        } else if (!this.freeCamInitialized) {
+          const firstValid = this.slots.findIndex((s) => s.sample.valid);
+          if (firstValid >= 0) this.teleportFreeCamToSlot(firstValid);
+        }
+      } else if (prevSharedCam !== 'freecam') {
+        this.syncFreeCamToCurrentCamera(this.worldCamera);
+      }
+    } else if (prevMode !== 'shared-world' && this.settings.viewMode === 'shared-world' && !this.freeCamInitialized) {
       const firstValid = this.slots.findIndex((s) => s.sample.valid);
       if (firstValid >= 0) this.teleportFreeCamToSlot(firstValid);
-    }
-
-    // Switching from Drone/Chase -> Free Cam seamlessly inherits the current camera pose instead of teleporting away!
-    if (
-      prevMode === 'shared-world' &&
-      this.settings.viewMode === 'shared-world' &&
-      prevSharedCam !== 'freecam' &&
-      this.settings.sharedCameraMode === 'freecam'
-    ) {
-      this.syncFreeCamToCurrentCamera();
     }
 
     // Leaving freecam releases pointer lock cleanly
