@@ -320,6 +320,34 @@ export interface TempusSearchResponse {
   maps: TempusMapEntry[];
 }
 
+export interface TempusActivityRecord {
+  record_info: {
+    id: number;
+    user_id: number;
+    zone_id: number;
+    duration: number;
+    date?: number | null;
+    server_id?: number;
+    class: number;
+    demo_info?: TempusDemoRef | null;
+  };
+  player_info: TempusPlayerInfo;
+  map_info: TempusMapEntry;
+  zone_info: {
+    id: number;
+    map_id: number;
+    type: 'map' | 'course' | 'bonus' | string;
+    zoneindex: number;
+    custom_name?: string | null;
+  };
+}
+
+export interface TempusActivityResponse {
+  map_wrs?: TempusActivityRecord[];
+  course_wrs?: TempusActivityRecord[];
+  bonus_wrs?: TempusActivityRecord[];
+}
+
 /**
  * Extracts a numeric Tempus player ID from either a raw ID (`579826`)
  * or a Tempus2 player profile URL (`https://tempus2.xyz/players/579826`).
@@ -408,4 +436,10 @@ export async function searchTempusPlayersAndMaps(query: string): Promise<TempusS
   const resp = await fetch(`/api/tempus/search/playersAndMaps/${encodeURIComponent(clean)}`);
   if (!resp.ok) return { players: [], maps: [] };
   return (await resp.json()) as TempusSearchResponse;
+}
+
+export async function fetchTempusActivity(): Promise<TempusActivityResponse> {
+  const resp = await fetch('/api/tempus/activity');
+  if (!resp.ok) throw new Error(`Failed loading recent Tempus WRs (${resp.status})`);
+  return (await resp.json()) as TempusActivityResponse;
 }

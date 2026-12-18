@@ -1,10 +1,15 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
+  ChevronDown,
+  ChevronUp,
+  ExternalLink,
+  Layers,
   Loader2,
   Play,
   Plus,
+  RefreshCw,
   Search,
   Sparkles,
   Trophy,
@@ -17,6 +22,7 @@ import { RunMetadata } from '../engine/RunTrack';
 import { SLOT_CSS_HEX } from '../render/GhostPlayer';
 import {
   fetchConfig,
+  fetchTempusActivity,
   fetchTempusLeaderboard,
   fetchTempusMapList,
   fetchTempusMapOverview,
@@ -25,6 +31,7 @@ import {
   parseTempusPlayerId,
   patchConfig,
   searchTempusPlayersAndMaps,
+  TempusActivityRecord,
   TempusLeaderboardRecord,
   TempusMapEntry,
   TempusMapOverview,
@@ -68,6 +75,67 @@ interface ZoneOption {
   type: 'map' | 'course' | 'bonus';
   index: number;
   label: string;
+}
+
+interface RecentWrEntry {
+  key: string;
+  recordId: number;
+  playerName: string;
+  mapName: string;
+  classId: 3 | 4;
+  duration: number;
+  date?: number | null;
+  zoneType: 'map' | 'course' | 'bonus';
+  zoneIndex: number;
+  zoneLabel: string;
+  hasDemoHint: boolean | null;
+  raw: TempusActivityRecord;
+}
+
+function normalizeZoneType(raw: string): 'map' | 'course' | 'bonus' {
+  if (raw === 'course' || raw === 'bonus') return raw;
+  return 'map';
+}
+
+function formatZoneLabel(type: 'map' | 'course' | 'bonus', index: number): string {
+  if (type === 'course') return `Course ${index}`;
+  if (type === 'bonus') return `Bonus ${index}`;
+  return 'Map';
+}
+
+function formatZoneShort(type: 'map' | 'course' | 'bonus', index: number): string {
+  if (type === 'course') return `C${index}`;
+  if (type === 'bonus') return `B${index}`;
+  return 'Map';
+}
+
+export function collectTopDemoRecords(
+  records: TempusLeaderboardRecord[],
+  count: number,
+  existingIds: Set<number>,
+  remainingSlots: number,
+): { toAdd: TempusLeaderboardRecord[]; skippedNoDemo: number; alreadyStaged: number } {
+  const toAdd: TempusLeaderboardRecord[] = [];
+  let skippedNoDemo = 0;
+  let alreadyStaged = 0;
+  let seenWithDemo = 0;
+
+  for (const rec of records) {
+    if (seenWithDemo >= count) break;
+    if (!rec.demo_info?.id) {
+      skippedNoDemo += 1;
+      continue;
+    }
+    seenWithDemo += 1;
+    if (existingIds.has(rec.id)) {
+      alreadyStaged += 1;
+      continue;
+    }
+    if (toAdd.length >= remainingSlots) break;
+    toAdd.push(rec);
+  }
+
+  return { toAdd, skippedNoDemo, alreadyStaged };
 }
 
 export const TempusBrowser: React.FC<TempusBrowserProps> = ({
@@ -115,14 +183,30 @@ export const TempusBrowser: React.FC<TempusBrowserProps> = ({
   const [lookupBusy, setLookupBusy] = useState(false);
   const [lookupError, setLookupError] = useState<string | null>(null);
 
+  // Recent WRs live feed
+  const [activityOpen, setActivityOpen] = useState(true);
+  const [activityItems, setActivityItems] = useState<RecentWrEntry[]>([]);
+  const [activityLoading, setActivityLoading] = useState(false);
+  const [activityError, setActivityError] = useState<string | null>(null);
+  const [activityZoneFilter, setActivityZoneFilter] = useState<'all' | 'map' | 'course' | 'bonus'>('all');
+  const [activityClassFilter, setActivityClassFilter] = useState<'all' | 3 | 4>('all');
+  const [stagingWrId, setStagingWrId] = useState<number | null>(null);
+  const [activityNotice, setActivityNotice] = useState<string | null>(null);
+
+  // One-click Top-N staging feedback
+  const [topStageBusy, setTopStageBusy] = useState<number | null>(null);
+  const [topStageNote, setTopStageNote] = useState<string | null>(null);
+  const pendingZoneRef = useRef<{ map: string; zone: ZoneOption } | null>(null);
+
   // Saved user's PB on current map + zone + class
   const [myPb, setMyPb] = useState<TempusLeaderboardRecord | null>(null);
   const [now, setNow] = useState(Date.now);
 
   // One clock for the whole board, ticking each second only for fresh runs.
   useEffect(() => {
-    const newest = records.reduce((latest, r) => Math.max(latest, r.date ?? 0),
+    const newestRecord = records.reduce((latest, r) => Math.max(latest, r.date ?? 0),
       Math.max(myPb?.date ?? 0, lookupRecord?.date ?? 0));
+    const newest = activityItems.reduce((latest, item) => Math.max(latest, item.date ?? 0), newestRecord);
     if (!newest) return;
     let timer: number;
     function tick() {
@@ -133,7 +217,7 @@ export const TempusBrowser: React.FC<TempusBrowserProps> = ({
     }
     tick();
     return () => window.clearTimeout(timer);
-  }, [records, myPb, lookupRecord]);
+  }, [records, myPb, lookupRecord, activityItems]);
   const [loadingMyPb, setLoadingMyPb] = useState(false);
 
   // Multi-select staged roster (up to MAX_RUN_SLOTS = 100!)
@@ -156,6 +240,53 @@ export const TempusBrowser: React.FC<TempusBrowserProps> = ({
     return map;
   }, [loadedMetas]);
 
+  const loadRecentWrs = useCallback(async () => {
+    setActivityLoading(true);
+    setActivityError(null);
+    setActivityNotice(null);
+    try {
+      const data = await fetchTempusActivity();
+      const mapList = (rawList: TempusActivityRecord[] | undefined, fallbackType: 'map' | 'course' | 'bonus') =>
+        (rawList ?? [])
+          .filter((item) => item?.record_info && item?.map_info && item?.player_info)
+          .map((item): RecentWrEntry => {
+            const zType = normalizeZoneType(item.zone_info?.type ?? fallbackType);
+            const zIndex = Math.max(1, item.zone_info?.zoneindex ?? 1);
+            const classId: 3 | 4 = item.record_info.class === 4 ? 4 : 3;
+            const hasDemoHint =
+              item.record_info.demo_info === undefined
+                ? null
+                : Boolean(item.record_info.demo_info?.id);
+            return {
+              key: `${zType}-${item.record_info.id}`,
+              recordId: item.record_info.id,
+              playerName: item.player_info.name,
+              mapName: item.map_info.name,
+              classId,
+              duration: item.record_info.duration,
+              date: item.record_info.date ?? null,
+              zoneType: zType,
+              zoneIndex: zIndex,
+              zoneLabel: formatZoneLabel(zType, zIndex),
+              hasDemoHint,
+              raw: item,
+            };
+          });
+
+      const merged = [
+        ...mapList(data.map_wrs, 'map'),
+        ...mapList(data.course_wrs, 'course'),
+        ...mapList(data.bonus_wrs, 'bonus'),
+      ];
+      merged.sort((a, b) => (b.date ?? 0) - (a.date ?? 0));
+      setActivityItems(merged);
+    } catch (err) {
+      setActivityError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setActivityLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     fetchConfig()
       .then((res) => {
@@ -167,12 +298,20 @@ export const TempusBrowser: React.FC<TempusBrowserProps> = ({
     fetchTempusMapList()
       .then((list) => setAllMaps(list))
       .catch((err) => setBoardError(err instanceof Error ? err.message : String(err)));
-  }, []);
+
+    void loadRecentWrs();
+  }, [loadRecentWrs]);
 
   useEffect(() => {
     if (!selectedMap) return;
     let cancelled = false;
-    setSelectedZone({ type: 'map', index: 1, label: 'Map' });
+    const pending = pendingZoneRef.current;
+    if (pending && pending.map === selectedMap) {
+      pendingZoneRef.current = null;
+      setSelectedZone(pending.zone);
+    } else {
+      setSelectedZone({ type: 'map', index: 1, label: 'Map' });
+    }
     fetchTempusMapOverview(selectedMap)
       .then((ov) => {
         if (!cancelled) setOverview(ov);
@@ -479,6 +618,156 @@ export const TempusBrowser: React.FC<TempusBrowserProps> = ({
     [staged, selectedMap],
   );
 
+  const filteredActivity = useMemo(() => {
+    return activityItems.filter((item) => {
+      if (activityZoneFilter !== 'all' && item.zoneType !== activityZoneFilter) return false;
+      if (activityClassFilter !== 'all' && item.classId !== activityClassFilter) return false;
+      return true;
+    });
+  }, [activityItems, activityZoneFilter, activityClassFilter]);
+
+  const jumpToWr = (item: RecentWrEntry) => {
+    const zoneOpt: ZoneOption = {
+      type: item.zoneType,
+      index: item.zoneIndex,
+      label: item.zoneLabel,
+    };
+    setActivityNotice(null);
+    setSelectedClass(item.classId);
+    if (item.mapName === selectedMap) {
+      setSelectedZone(zoneOpt);
+    } else {
+      pendingZoneRef.current = { map: item.mapName, zone: zoneOpt };
+      setSelectedMap(item.mapName);
+    }
+  };
+
+  const stageWrRun = async (item: RecentWrEntry) => {
+    setActivityNotice(null);
+    if (item.hasDemoHint === false) {
+      setActivityNotice(`No STV demo available for ${item.playerName} on ${item.mapName}.`);
+      return;
+    }
+
+    setStagingWrId(item.recordId);
+    try {
+      let demoId = item.raw.record_info.demo_info?.id ?? null;
+      let rank: number | undefined = 1;
+      if (!demoId) {
+        const res = await fetchTempusLeaderboard(
+          item.mapName,
+          item.zoneType,
+          item.zoneIndex,
+          5,
+          1,
+        );
+        const list = (item.classId === 3 ? res.results.soldier : res.results.demoman) || [];
+        const match = list.find((r) => r.id === item.recordId) ?? list[0];
+        if (!match || !match.demo_info?.id) {
+          setActivityNotice(`No STV demo found for ${item.playerName} on ${item.mapName} (${item.zoneLabel}).`);
+          return;
+        }
+        demoId = match.demo_info.id;
+        rank = match.rank ?? 1;
+      }
+
+      if (!demoId) return;
+      const zoneOpt: ZoneOption = {
+        type: item.zoneType,
+        index: item.zoneIndex,
+        label: item.zoneLabel,
+      };
+      setSelectedClass(item.classId);
+      if (item.mapName === selectedMap) {
+        setSelectedZone(zoneOpt);
+      } else {
+        pendingZoneRef.current = { map: item.mapName, zone: zoneOpt };
+        setSelectedMap(item.mapName);
+      }
+
+      const label = `${rank ? `#${rank} ` : ''}${item.playerName} (${formatRunTime(item.duration)})`;
+      setStaged((prev) => {
+        const sameMap = prev.filter((s) => s.mapName === item.mapName);
+        if (sameMap.some((s) => s.id === item.recordId)) return sameMap;
+        if (sameMap.length >= MAX_RUN_SLOTS) return sameMap;
+        return [...sameMap, { id: item.recordId, label, mapName: item.mapName }];
+      });
+      setActivityNotice(`Staged ${item.playerName} on ${item.mapName} (${item.zoneLabel}).`);
+    } catch (err) {
+      setActivityNotice(err instanceof Error ? err.message : String(err));
+    } finally {
+      setStagingWrId(null);
+    }
+  };
+
+  useEffect(() => {
+    setTopStageNote(null);
+  }, [selectedMap, selectedZone, selectedClass]);
+
+  const handleStageTopN = async (count: 5 | 10 | 20) => {
+    if (!selectedMap || isBusy || topStageBusy !== null) return;
+    setTopStageBusy(count);
+    setTopStageNote(null);
+    try {
+      let sourceRecords = records;
+      if (boardStartRank !== 1 || records.length < Math.min(50, count * 2)) {
+        const res = await fetchTempusLeaderboard(
+          selectedMap,
+          selectedZone.type,
+          selectedZone.index,
+          50,
+          1,
+        );
+        sourceRecords = (selectedClass === 3 ? res.results.soldier : res.results.demoman) || [];
+      }
+
+      const existingIds = new Set(stagedOnCurrentMap.map((s) => s.id));
+      const remaining = Math.max(0, MAX_RUN_SLOTS - stagedOnCurrentMap.length);
+      const { toAdd, skippedNoDemo, alreadyStaged } = collectTopDemoRecords(
+        sourceRecords,
+        count,
+        existingIds,
+        remaining,
+      );
+
+      if (toAdd.length === 0) {
+        if (remaining === 0) {
+          setTopStageNote(`Roster full (${MAX_RUN_SLOTS} max).`);
+        } else if (alreadyStaged > 0) {
+          setTopStageNote(`Top ${count} already staged.`);
+        } else {
+          setTopStageNote(`No demos found in top ${count}.`);
+        }
+        return;
+      }
+
+      setStaged((prev) => {
+        const sameMap = prev.filter((s) => s.mapName === selectedMap);
+        const seen = new Set(sameMap.map((s) => s.id));
+        const next = [...sameMap];
+        for (const rec of toAdd) {
+          if (seen.has(rec.id) || next.length >= MAX_RUN_SLOTS) continue;
+          seen.add(rec.id);
+          next.push({
+            id: rec.id,
+            label: formatRecordLabel(rec, rec.rank),
+            mapName: selectedMap,
+          });
+        }
+        return next;
+      });
+
+      const classLabel = selectedClass === 3 ? 'Soldier' : 'Demo';
+      const skipNote = skippedNoDemo > 0 ? ` (${skippedNoDemo} w/o demo skipped)` : '';
+      const dupNote = alreadyStaged > 0 ? `, ${alreadyStaged} already staged` : '';
+      setTopStageNote(`+${toAdd.length} ${classLabel} runs staged${dupNote}${skipNote}`);
+    } catch (err) {
+      setTopStageNote(err instanceof Error ? err.message : String(err));
+    } finally {
+      setTopStageBusy(null);
+    }
+  };
+
   const wrRecord = records[0] ?? null;
   const myPbHasDemo = Boolean(myPb?.demo_info?.id);
   const soldierTier = overview?.tier_info?.['3'];
@@ -574,6 +863,172 @@ export const TempusBrowser: React.FC<TempusBrowserProps> = ({
               </div>
             )}
           </div>
+        )}
+      </div>
+
+      {/* Recent WRs Live Feed */}
+      <div className="tempus-wr-panel">
+        <div className="tempus-wr-head">
+          <button
+            type="button"
+            onClick={() => setActivityOpen((prev) => !prev)}
+            className="tempus-wr-toggle"
+            aria-expanded={activityOpen}
+          >
+            <span className="tempus-wr-beacon" aria-hidden="true" />
+            <Trophy className="h-3.5 w-3.5 text-amber-400" />
+            <span>Recent WRs</span>
+            <span className="tempus-wr-count">
+              {filteredActivity.length}
+            </span>
+            {activityOpen ? (
+              <ChevronUp className="h-3.5 w-3.5 text-zinc-400" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
+            )}
+          </button>
+
+          <div className="tempus-wr-controls">
+            {activityOpen && (
+              <>
+                <div className="tempus-wr-pills" role="group" aria-label="Filter recent WRs by zone">
+                  {(['all', 'map', 'course', 'bonus'] as const).map((z) => (
+                    <button
+                      key={z}
+                      type="button"
+                      onClick={() => setActivityZoneFilter(z)}
+                      className={`tempus-wr-pill ${activityZoneFilter === z ? 'is-active' : ''}`}
+                    >
+                      {z === 'all' ? 'All' : z === 'map' ? 'Map' : z === 'course' ? 'Course' : 'Bonus'}
+                    </button>
+                  ))}
+                </div>
+                <div className="tempus-wr-pills" role="group" aria-label="Filter recent WRs by class">
+                  {([
+                    ['all', 'All'],
+                    [3, 'Soldier'],
+                    [4, 'Demo'],
+                  ] as const).map(([val, label]) => (
+                    <button
+                      key={String(val)}
+                      type="button"
+                      onClick={() => setActivityClassFilter(val)}
+                      className={`tempus-wr-pill ${activityClassFilter === val ? 'is-active' : ''}`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => void loadRecentWrs()}
+              disabled={activityLoading}
+              title="Refresh recent Tempus WRs"
+              className="tempus-wr-refresh"
+            >
+              <RefreshCw className={`h-3 w-3 ${activityLoading ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
+        </div>
+
+        {activityOpen && (
+          <>
+            {activityNotice && (
+              <div className="tempus-wr-notice">{activityNotice}</div>
+            )}
+            {activityError ? (
+              <div className="px-3 py-2 text-[11px] text-rose-300">{activityError}</div>
+            ) : activityLoading && activityItems.length === 0 ? (
+              <div className="flex items-center justify-center gap-2 py-4 text-xs text-zinc-400">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-400" />
+                Loading recent world records...
+              </div>
+            ) : filteredActivity.length === 0 ? (
+              <div className="py-3 text-center text-[11px] text-zinc-500">
+                No recent WRs match the current filter.
+              </div>
+            ) : (
+              <div className="tempus-wr-list">
+                {filteredActivity.slice(0, 20).map((item) => {
+                  const isAlreadyStaged = staged.some(
+                    (s) => s.id === item.recordId && s.mapName === item.mapName,
+                  );
+                  const isStaging = stagingWrId === item.recordId;
+                  return (
+                    <div key={item.key} className="tempus-wr-row">
+                      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                        <span
+                          className={`tempus-wr-zone is-${item.zoneType}`}
+                          title={item.zoneLabel}
+                        >
+                          {formatZoneShort(item.zoneType, item.zoneIndex)}
+                        </span>
+                        <span
+                          className={`tempus-wr-class is-${item.classId === 3 ? 'soldier' : 'demo'}`}
+                        >
+                          {item.classId === 3 ? 'Soldier' : 'Demo'}
+                        </span>
+                        <span className="truncate font-semibold text-zinc-100">
+                          {item.playerName}
+                        </span>
+                        <span className="text-zinc-600">·</span>
+                        <button
+                          type="button"
+                          onClick={() => jumpToWr(item)}
+                          title={`Jump to ${item.mapName} (${item.zoneLabel})`}
+                          className="truncate font-mono text-[11px] text-amber-300/90 hover:text-amber-200 hover:underline"
+                        >
+                          {item.mapName}
+                        </button>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <div className="hidden items-center gap-2 sm:flex">
+                          <RunAge date={item.date} now={now} />
+                        </div>
+                        <span className="font-mono text-[11px] text-zinc-200 tabular-nums">
+                          {formatRunTime(item.duration)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => jumpToWr(item)}
+                          title={`Open ${item.mapName} (${item.zoneLabel}) leaderboard`}
+                          className="tempus-wr-action"
+                        >
+                          <ExternalLink className="h-3 w-3" />
+                          <span>Open</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy || isStaging || item.hasDemoHint === false || isAlreadyStaged}
+                          onClick={() => void stageWrRun(item)}
+                          title={
+                            isAlreadyStaged
+                              ? 'Already staged'
+                              : item.hasDemoHint === false
+                                ? 'No STV demo available'
+                                : `Stage ${item.playerName}'s WR run`
+                          }
+                          className={`tempus-wr-stage ${isAlreadyStaged ? 'is-staged' : ''}`}
+                        >
+                          {isStaging ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : isAlreadyStaged ? (
+                            <Check className="h-3 w-3" />
+                          ) : (
+                            <Plus className="h-3 w-3" />
+                          )}
+                          <span>{isAlreadyStaged ? 'Staged' : 'Stage'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </>
         )}
       </div>
 
@@ -765,14 +1220,38 @@ export const TempusBrowser: React.FC<TempusBrowserProps> = ({
               {selectedMap} · {selectedZone.label} ({selectedClass === 3 ? 'Soldier' : 'Demoman'})
             </span>
           </div>
-          <span className="font-mono text-[10px] text-zinc-500">
-            {records.length > 0
-              ? `#${boardStartRank}–${boardStartRank + records.length - 1}`
-              : '0 runs'}
-            {totalCompletions !== null ? ` / ${totalCompletions.toLocaleString()} completions` : ''}
-            {` · Select up to ${MAX_RUN_SLOTS}`}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="tempus-top-stage-group" role="group" aria-label="Quick stage top runs">
+              <Layers className="h-3 w-3 text-amber-400/80" />
+              {([5, 10, 20] as const).map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  disabled={isBusy || loadingBoard || topStageBusy !== null}
+                  onClick={() => void handleStageTopN(n)}
+                  title={`Stage top ${n} ${selectedClass === 3 ? 'Soldier' : 'Demoman'} runs with demos`}
+                  className="tempus-top-stage-btn"
+                >
+                  {topStageBusy === n ? (
+                    <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                  ) : (
+                    `Top ${n}`
+                  )}
+                </button>
+              ))}
+            </div>
+            <span className="font-mono text-[10px] text-zinc-500">
+              {records.length > 0
+                ? `#${boardStartRank}–${boardStartRank + records.length - 1}`
+                : '0 runs'}
+              {totalCompletions !== null ? ` / ${totalCompletions.toLocaleString()} completions` : ''}
+              {` · Select up to ${MAX_RUN_SLOTS}`}
+            </span>
+          </div>
         </div>
+        {topStageNote && (
+          <div className="tempus-top-stage-note">{topStageNote}</div>
+        )}
 
         {/* Player Filter + Direct Tempus Lookup + Jump-to-Rank Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 bg-zinc-950/60 px-3 py-1.5 text-xs">
