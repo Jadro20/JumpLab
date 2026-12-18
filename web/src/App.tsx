@@ -1679,8 +1679,8 @@ export const App: React.FC = () => {
               />
               {showStandingsTower && hud.activeSlotCount > 0 && (
                 <div
-                  className="pointer-events-none absolute right-3 z-30"
-                  style={{ top: viewerSettings.viewMode === 'dual-pov' ? 68 : 12 }}
+                  className="pointer-events-none absolute left-3 z-30"
+                  style={{ top: 68 }}
                 >
                   <RaceStandingsTower
                     slotMetas={slotMetas}
