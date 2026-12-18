@@ -327,6 +327,7 @@ export const App: React.FC = () => {
       setAudioMixerOpen(false);
       setSettingsOpen(false);
       setSequencerOpen(false);
+      setDirectorOpen(false);
     }
   }, [loaderOpen, recapOpen, bookmarksOpen, exportOpen, shortcutsOpen]);
 
@@ -344,12 +345,14 @@ export const App: React.FC = () => {
   function toggleAudioMixer() {
     setSettingsOpen(false);
     setSequencerOpen(false);
+    setDirectorOpen(false);
     setAudioMixerOpen(open => !open);
   }
 
   function showSettings(page: SettingsPage) {
     setAudioMixerOpen(false);
     setSequencerOpen(false);
+    setDirectorOpen(false);
     setSettingsRequest({focusSearch: false});
     setSettingsPage(page);
     setSettingsOpen(true);
@@ -357,6 +360,8 @@ export const App: React.FC = () => {
 
   function toggleSettingsDrawer() {
     setAudioMixerOpen(false);
+    setSequencerOpen(false);
+    setDirectorOpen(false);
     setSettingsRequest(undefined);
     setSettingsOpen(open => !open);
   }
@@ -1827,7 +1832,9 @@ export const App: React.FC = () => {
                     onClearCameraKeyframes={() => rendererRef.current?.clearCameraKeyframes()}
                     onToggleCameraPath={(active) => rendererRef.current?.setCameraPathActive(active)}
                     onOpenDirector={() => {
+                      setSettingsOpen(false);
                       setAudioMixerOpen(false);
+                      setSequencerOpen(false);
                       setDirectorOpen((prev) => !prev);
                     }}
                     onChangeDroneVersion={(ver) => updateViewerSettings({ droneVersion: ver })}
@@ -2048,6 +2055,7 @@ export const App: React.FC = () => {
           onToggleSequencer={() => {
             setSettingsOpen(false);
             setAudioMixerOpen(false);
+            setDirectorOpen(false);
             setSequencerOpen((prev) => !prev);
           }}
           selectedSyncSlot={selectedSyncSlot}

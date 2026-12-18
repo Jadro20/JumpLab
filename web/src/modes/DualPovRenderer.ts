@@ -1739,7 +1739,7 @@ export class DualPovRenderer {
     const shutterFrac = Math.max(0.05, Math.min(1.0, shutterAngleDeg / 360));
     const shutterDt = dt * shutterFrac;
     const startTick = this.clock.relativeTick;
-    const startSpeed = this.clock.speed;
+    const startSpeed = this.clock.getEffectiveSpeed();
     const startReverse = this.clock.reverse;
     const tickRate = this.clock.tickRate;
     const sign = startReverse ? -1 : 1;
@@ -1779,6 +1779,7 @@ export class DualPovRenderer {
       this.sound.setOfflineCaptureTime(audioTimeSec);
     }
     this.triggerSoundsForFrame();
+    this.renderer.getContext().flush();
   }
 
   /** Gets effective Render Engine 2.0 post-processing config (with any active shot override). */
@@ -2654,13 +2655,15 @@ export class DualPovRenderer {
       focusSlot = this.settings.povSlot;
     } else if (
       this.settings.viewMode === 'shared-world' &&
-      (this.settings.sharedCameraMode === 'chase' || this.settings.sharedCameraMode === 'drone') &&
+      this.settings.sharedCameraMode === 'drone'
+    ) {
+      focusSlot = this.getEffectiveDroneSlot();
+    } else if (
+      this.settings.viewMode === 'shared-world' &&
+      this.settings.sharedCameraMode === 'chase' &&
       this.slots[this.settings.chaseSlot]?.track
     ) {
-      focusSlot =
-        this.settings.sharedCameraMode === 'drone'
-          ? this.getEffectiveDroneSlot()
-          : this.settings.chaseSlot;
+      focusSlot = this.settings.chaseSlot;
     } else if (
       this.settings.viewMode === 'dual-pov' &&
       this.settings.layout === 'single-b' &&

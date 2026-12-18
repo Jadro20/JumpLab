@@ -330,8 +330,9 @@ export class PostProcessPipeline {
     needDepth: boolean,
     needBloom: boolean,
   ): void {
-    const w = Math.max(2, Math.floor(width));
-    const h = Math.max(2, Math.floor(height));
+    // Round up to even dimensions so Dual POV odd-width panes (halfW vs halfW+1) share one RT without reallocating per frame
+    const w = Math.max(2, Math.ceil(Math.floor(width) / 2) * 2);
+    const h = Math.max(2, Math.ceil(Math.floor(height) / 2) * 2);
 
     if (!this.sceneRT || this.rtWidth !== w || this.rtHeight !== h || (needDepth && !this.rtHasDepth)) {
       this.disposeSceneTargets();
