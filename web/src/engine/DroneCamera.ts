@@ -15,7 +15,7 @@ import {
   TRI_SOFT_LOS,
 } from './BspCollider';
 import { createEmptySample, FLAG_DUCKING, FLAG_ON_GROUND, isReplayCut, RunTrack } from './RunTrack';
-import { surveyDroneRoute } from './DroneRouteGuide';
+import { type DroneRouteGuide, surveyDroneRoute } from './DroneRouteGuide';
 import type { DronePin, DroneSection } from './DroneV3';
 import { repairDroneFlight } from './DroneFlightPath';
 import { distanceCost, DroneV3Tuning, resolveV3Tuning, V3_PLAYER_CLEARANCE, wallCost } from './DroneV3';
@@ -192,6 +192,83 @@ export function safeBoomDist(hitT: number, margin: number): number {
   return hitT > margin + 8 ? hitT - margin : hitT * 0.5;
 }
 
+interface CachedSegmentPreFlight {
+  guide: DroneRouteGuide;
+  stageIndices: number[];
+  smoothPX: Float32Array;
+  smoothPY: Float32Array;
+  smoothPZ: Float32Array;
+  lookX: Float32Array;
+  lookY: Float32Array;
+  lookZ: Float32Array;
+  apexX: Float32Array;
+  apexY: Float32Array;
+  apexZ: Float32Array;
+  mvArr: Float32Array;
+  preSegX: Float32Array;
+  preSegY: Float32Array;
+  preSegZ: Float32Array;
+  wallclimbTicks: number;
+  solvedGuideKey: string;
+  solvedX: Float32Array;
+  solvedY: Float32Array;
+  solvedZ: Float32Array;
+  solvedYaw: Float32Array;
+  solvedPitch: Float32Array;
+  solvedRoll: Float32Array;
+  solvedFov: Float32Array;
+  solvedFlightCuts: Uint8Array;
+  solvedSmoothEdges: Uint8Array;
+}
+
+interface PreFlightRunCache {
+  collider: BspCollider | null;
+  baseKey: string;
+  segments: Map<number, CachedSegmentPreFlight>;
+}
+
+let lastPreFlightCache: PreFlightRunCache | null = null;
+
+function buildBasePreFlightKey(
+  input: DroneTrackInput,
+  cfg: DronePlanConfig,
+  race?: RacePlan,
+): string {
+  const N = input.ticks.length;
+  const mid = N >> 1;
+  const scaleSecKey = (cfg.sections ?? [])
+    .map((s) => `${s.start}:${s.end}:${s.scale.toFixed(3)}`)
+    .join(',');
+  const tuningKey = cfg.v3Tuning ? JSON.stringify(cfg.v3Tuning) : '';
+  const raceKey = race ? `R:${race.frames.length}:${race.cuts.reduce((a, b) => a + b, 0)}` : 'S';
+  return `${N}|${input.tickRate}|${input.ticks[0] ?? 0}|${input.ticks[mid] ?? 0}|${input.ticks[N - 1] ?? 0}|${Math.round(input.originX[0] ?? 0)}|${Math.round(input.originX[mid] ?? 0)}|${Math.round(input.originZ[mid] ?? 0)}|${raceKey}|${cfg.version ?? 'v3'}|${cfg.preset}|${cfg.motion ?? 'steady'}|${cfg.distanceScale.toFixed(3)}|${cfg.dynamicFov ? 1 : 0}|${Math.round(cfg.baseFov)}|${tuningKey}|${scaleSecKey}`;
+}
+
+function buildSegmentGuideKey(
+  segStartTick: number,
+  segEndTick: number,
+  tickRate: number,
+  cfg: DronePlanConfig,
+): string {
+  const parts: string[] = [];
+  if (cfg.pins?.length) {
+    for (const p of cfg.pins) {
+      const pad = Math.ceil((p.windowSec + 1.5) * tickRate);
+      if (p.tick + pad >= segStartTick && p.tick - pad <= segEndTick) {
+        parts.push(`P:${p.tick}:${p.x}:${p.y}:${p.z}:${p.windowSec}:${p.strength}`);
+      }
+    }
+  }
+  if (cfg.sections?.length) {
+    for (const s of cfg.sections) {
+      if (s.angle && s.angle !== 'auto' && s.end >= segStartTick && s.start <= segEndTick) {
+        parts.push(`A:${s.start}:${s.end}:${s.angle}`);
+      }
+    }
+  }
+  return parts.join('|');
+}
+
 /**
  * Solves a smooth, non-causal, wall-aware cinematic Drone camera track for the entire run.
  * Designed to execute inside `droneWorker.ts`, but also safe to call directly in benchmarks/tests.
@@ -334,57 +411,121 @@ export function solveDroneTrack(
   }
 
   const framingPose = createDronePose();
+  const baseCacheKey = buildBasePreFlightKey(input, cfg, race);
+  if (!lastPreFlightCache || lastPreFlightCache.collider !== collider || lastPreFlightCache.baseKey !== baseCacheKey) {
+    lastPreFlightCache = { collider, baseKey: baseCacheKey, segments: new Map() };
+  }
+  const segCacheMap = lastPreFlightCache.segments;
 
-  // Solve each continuous segment independently
-  for (const seg of segments) {
+  // Solve each continuous segment independently (reusing pre-flight & unchanged segments when editing Pins/Angles!)
+  for (let segIdx = 0; segIdx < segments.length; segIdx++) {
+    const seg = segments[segIdx];
     const segLen = seg.end - seg.start + 1;
-    const guide = surveyDroneRoute(collider, v3, cfg.sections ?? [], input.ticks, tickRate,
-      seg.start, seg.end, tX, tY, tZ);
-    const radii = guide.tuning.map(t => [Math.max(96, t.near * 0.75), t.near, (t.near + t.far) / 2, t.far]);
     const segDurSec = tSec[seg.end] - tSec[seg.start];
     const isShortStatic = segLen <= 2 || segDurSec < 0.35;
+    const segGuideKey = buildSegmentGuideKey(input.ticks[seg.start], input.ticks[seg.end], tickRate, cfg);
+    const cachedSeg = segCacheMap.get(segIdx);
 
-    // Build stage index list covering [seg.start .. seg.end]
-    const stageIndices: number[] = [];
-    if (isShortStatic) {
-      stageIndices.push(seg.start + Math.floor(segLen * 0.5));
+    // Fast path 1: identical segment with identical overlapping pins & angle overrides -> 0ms copy!
+    if (cachedSeg && cachedSeg.solvedGuideKey === segGuideKey) {
+      outX.set(cachedSeg.solvedX, seg.start);
+      outY.set(cachedSeg.solvedY, seg.start);
+      outZ.set(cachedSeg.solvedZ, seg.start);
+      outYaw.set(cachedSeg.solvedYaw, seg.start);
+      outPitch.set(cachedSeg.solvedPitch, seg.start);
+      outRoll.set(cachedSeg.solvedRoll, seg.start);
+      outFov.set(cachedSeg.solvedFov, seg.start);
+      flightCuts.set(cachedSeg.solvedFlightCuts, seg.start);
+      smoothEdges.set(cachedSeg.solvedSmoothEdges, seg.start);
+      totalWallclimbTicks += cachedSeg.wallclimbTicks;
+      continue;
+    }
+
+    let guide: DroneRouteGuide;
+    let stageIndices: number[];
+    let S: number;
+    let smoothPX: Float32Array;
+    let smoothPY: Float32Array;
+    let smoothPZ: Float32Array;
+    let lookX: Float32Array;
+    let lookY: Float32Array;
+    let lookZ: Float32Array;
+    let apexX: Float32Array;
+    let apexY: Float32Array;
+    let apexZ: Float32Array;
+    let mvArr: Float32Array;
+    let segX: Float32Array;
+    let segY: Float32Array;
+    let segZ: Float32Array;
+    let segWallclimbTicks = 0;
+
+    if (cachedSeg) {
+      // Fast path 2: same run/preset/motion, only pins or angle overrides changed -> skip Stage 1 Viterbi & smoothing!
+      guide = cachedSeg.guide;
+      stageIndices = cachedSeg.stageIndices;
+      S = stageIndices.length;
+      smoothPX = cachedSeg.smoothPX;
+      smoothPY = cachedSeg.smoothPY;
+      smoothPZ = cachedSeg.smoothPZ;
+      lookX = cachedSeg.lookX;
+      lookY = cachedSeg.lookY;
+      lookZ = cachedSeg.lookZ;
+      apexX = cachedSeg.apexX;
+      apexY = cachedSeg.apexY;
+      apexZ = cachedSeg.apexZ;
+      mvArr = cachedSeg.mvArr;
+      segX = new Float32Array(cachedSeg.preSegX);
+      segY = new Float32Array(cachedSeg.preSegY);
+      segZ = new Float32Array(cachedSeg.preSegZ);
+      segWallclimbTicks = cachedSeg.wallclimbTicks;
+      totalWallclimbTicks += segWallclimbTicks;
     } else {
-      for (let idx = seg.start; idx < seg.end; idx += dpStep) {
-        stageIndices.push(idx);
-      }
-      if (stageIndices.length === 0 || stageIndices[stageIndices.length - 1] !== seg.end) {
-        stageIndices.push(seg.end);
-      }
-    }
-    const S = stageIndices.length;
+      const wcBefore = totalWallclimbTicks;
+      guide = surveyDroneRoute(collider, v3, cfg.sections ?? [], input.ticks, tickRate,
+        seg.start, seg.end, tX, tY, tZ);
+      const radii = guide.tuning.map(t => [Math.max(96, t.near * 0.75), t.near, (t.near + t.far) / 2, t.far]);
 
-    // Build pogo-filtered smooth player trajectory (`sX, sY, sZ`) for this segment!
-    // Vertical `sigma = 0.68s` completely erases 2Hz pogo bounce while tracking 1.5s-3s spiral climbs with zero lag!
-    const smoothPX = new Float32Array(segLen);
-    const smoothPY = new Float32Array(segLen);
-    const smoothPZ = new Float32Array(segLen);
-    for (let local = 0; local < segLen; local++) {
-      const gIdx = seg.start + local;
-      smoothPX[local] = tX[gIdx];
-      smoothPY[local] = tY[gIdx];
-      smoothPZ[local] = tZ[gIdx];
-    }
-    if (!isShortStatic && segLen > 4) {
-      gaussianSmoothZeroPhase(smoothPX, Math.max(1.2, 0.28 * sps));
-      gaussianSmoothZeroPhase(smoothPY, Math.max(2.0, 0.68 * sps));
-      gaussianSmoothZeroPhase(smoothPZ, Math.max(1.2, 0.28 * sps));
-    }
+      // Build stage index list covering [seg.start .. seg.end]
+      stageIndices = [];
+      if (isShortStatic) {
+        stageIndices.push(seg.start + Math.floor(segLen * 0.5));
+      } else {
+        for (let idx = seg.start; idx < seg.end; idx += dpStep) {
+          stageIndices.push(idx);
+        }
+        if (stageIndices.length === 0 || stageIndices[stageIndices.length - 1] !== seg.end) {
+          stageIndices.push(seg.end);
+        }
+      }
+      S = stageIndices.length;
 
-    // Step 2: Non-causal motion & environment features per stage (time-based windows!)
-    const dirX = new Float32Array(S);
-    const dirZ = new Float32Array(S);
-    const lookX = new Float32Array(S);
-    const lookY = new Float32Array(S);
-    const lookZ = new Float32Array(S);
-    const apexX = new Float32Array(S);
-    const apexY = new Float32Array(S);
-    const apexZ = new Float32Array(S);
-    const mvArr = new Float32Array(S);
+      // Build pogo-filtered smooth player trajectory (`sX, sY, sZ`) for this segment!
+      // Vertical `sigma = 0.68s` completely erases 2Hz pogo bounce while tracking 1.5s-3s spiral climbs with zero lag!
+      smoothPX = new Float32Array(segLen);
+      smoothPY = new Float32Array(segLen);
+      smoothPZ = new Float32Array(segLen);
+      for (let local = 0; local < segLen; local++) {
+        const gIdx = seg.start + local;
+        smoothPX[local] = tX[gIdx];
+        smoothPY[local] = tY[gIdx];
+        smoothPZ[local] = tZ[gIdx];
+      }
+      if (!isShortStatic && segLen > 4) {
+        gaussianSmoothZeroPhase(smoothPX, Math.max(1.2, 0.28 * sps));
+        gaussianSmoothZeroPhase(smoothPY, Math.max(2.0, 0.68 * sps));
+        gaussianSmoothZeroPhase(smoothPZ, Math.max(1.2, 0.28 * sps));
+      }
+
+      // Step 2: Non-causal motion & environment features per stage (time-based windows!)
+      const dirX = new Float32Array(S);
+      const dirZ = new Float32Array(S);
+      lookX = new Float32Array(S);
+      lookY = new Float32Array(S);
+      lookZ = new Float32Array(S);
+      apexX = new Float32Array(S);
+      apexY = new Float32Array(S);
+      apexZ = new Float32Array(S);
+      mvArr = new Float32Array(S);
     const mwArr = new Float32Array(S);
     const wallNx = new Float32Array(S);
     const wallNz = new Float32Array(S);
@@ -1286,9 +1427,9 @@ export function solveDroneTrack(
     }
 
     // Step 4: Upsample stage positions to every sample in [seg.start .. seg.end] via Catmull-Rom
-    const segX = new Float32Array(segLen);
-    const segY = new Float32Array(segLen);
-    const segZ = new Float32Array(segLen);
+    segX = new Float32Array(segLen);
+    segY = new Float32Array(segLen);
+    segZ = new Float32Array(segLen);
 
     if (S === 1) {
       segX.fill(stageCamX[0]);
@@ -1523,7 +1664,16 @@ export function solveDroneTrack(
       // Final gentle wall-clear polish (only touches points still <28u, then micro wall-constrained smooth)
       projectAllSamples(28, 32, false);
       wallConstrainedSmooth(0.05, 26);
+    }
+      segWallclimbTicks = totalWallclimbTicks - wcBefore;
+    }
 
+    // Snapshot pre-flight coordinates before `repairDroneFlight` so pin/angle edits skip Stage 1 & smoothing!
+    const preSegX = cachedSeg ? cachedSeg.preSegX : new Float32Array(segX);
+    const preSegY = cachedSeg ? cachedSeg.preSegY : new Float32Array(segY);
+    const preSegZ = cachedSeg ? cachedSeg.preSegZ : new Float32Array(segZ);
+
+    if (collider && collider.nodeCount > 0) {
       repairDroneFlight(
         collider, seg.start, segX, segY, segZ, tX, tY, tZ, tSec, flightCuts, smoothEdges,
         v3, guide, v4, race?.frames, cfg.motion,
@@ -1772,6 +1922,36 @@ export function solveDroneTrack(
         outFov[i] = framingPose.fov;
       }
     }
+
+    // Save segment pre-flight & solved outputs into cache for instant pin/angle re-solves
+    segCacheMap.set(segIdx, {
+      guide,
+      stageIndices,
+      smoothPX,
+      smoothPY,
+      smoothPZ,
+      lookX,
+      lookY,
+      lookZ,
+      apexX,
+      apexY,
+      apexZ,
+      mvArr,
+      preSegX,
+      preSegY,
+      preSegZ,
+      wallclimbTicks: segWallclimbTicks,
+      solvedGuideKey: segGuideKey,
+      solvedX: outX.slice(seg.start, seg.end + 1),
+      solvedY: outY.slice(seg.start, seg.end + 1),
+      solvedZ: outZ.slice(seg.start, seg.end + 1),
+      solvedYaw: outYaw.slice(seg.start, seg.end + 1),
+      solvedPitch: outPitch.slice(seg.start, seg.end + 1),
+      solvedRoll: outRoll.slice(seg.start, seg.end + 1),
+      solvedFov: outFov.slice(seg.start, seg.end + 1),
+      solvedFlightCuts: flightCuts.slice(seg.start, seg.end + 1),
+      solvedSmoothEdges: smoothEdges.slice(seg.start, seg.end + 1),
+    });
   }
 
   const plan: DroneTrackData = {

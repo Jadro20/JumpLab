@@ -248,10 +248,15 @@ try {
     const dBase = Math.hypot(pBase.x - targetPin.x, pBase.y - targetPin.y, pBase.z - targetPin.z);
     const dStrict = Math.hypot(pStrict.x - targetPin.x, pStrict.y - targetPin.y, pStrict.z - targetPin.z);
     const dGuide = Math.hypot(pGuide.x - targetPin.x, pGuide.y - targetPin.y, pGuide.z - targetPin.z);
+    // Verify smooth exit after passing pin (drone must flow forward, never park/hover at pin.pos!)
+    const pExit = createDronePose();
+    evaluateDroneTrack(strictPlan, midTick + Math.round(0.35 * tickRate), pExit);
+    const exitMove = Math.hypot(pExit.x - pStrict.x, pExit.y - pStrict.y, pExit.z - pStrict.z);
     assert.ok(dStrict < 40, `Strict Drone Pin should route close to pinned spot (got ${dStrict.toFixed(1)} vs base ${dBase.toFixed(1)})`);
     assert.ok(dGuide < dBase * 0.65, `Guide Drone Pin should pull trajectory toward pinned spot (got ${dGuide.toFixed(1)} vs base ${dBase.toFixed(1)})`);
+    assert.ok(exitMove > 65, `Drone should smoothly flow forward when exiting a pin without parking (moved only ${exitMove.toFixed(1)}u in 0.35s)`);
     assert.ok(pAbove.y > oz[110] + 140, `Above section angle should keep drone elevated above runner (got y=${pAbove.y.toFixed(1)} vs runner=${(oz[110]+44).toFixed(1)})`);
-    console.log(`Passed Guided Drone Pins (base=${dBase.toFixed(1)}u -> guide=${dGuide.toFixed(1)}u -> strict=${dStrict.toFixed(1)}u) & Above angle override (y=${pAbove.y.toFixed(1)} vs runner=${(oz[110]+44).toFixed(1)}).`);
+    console.log(`Passed Guided Drone Pins (base=${dBase.toFixed(1)}u -> guide=${dGuide.toFixed(1)}u -> strict=${dStrict.toFixed(1)}u, exitMove350ms=${exitMove.toFixed(1)}u, resolveMs=${strictPlan.metrics.solveMs.toFixed(1)}ms) & Above angle override (y=${pAbove.y.toFixed(1)} vs runner=${(oz[110]+44).toFixed(1)}).`);
   }
 
   // Optional read-only audit of local .syncrun files and their compiled BSP meshes.

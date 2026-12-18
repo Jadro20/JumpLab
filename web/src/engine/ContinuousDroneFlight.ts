@@ -106,23 +106,38 @@ export function planContinuousFlight(collider: BspCollider, start: number, x: Fl
     const routeSpeed = guide?.speed[i] ?? runnerStep / dt;
     const curTick = segTicks ? segTicks[start + i] : 0;
 
-    // Evaluate active user Drone Pins at this step
+    // Evaluate active user Drone Pins at this step (asymmetric: smooth approach, fast release on exit so drone never parks)
     let activePin: ResolvedPin | null = null;
     let activePinW = 0;
+    let pinSignedSec = 0; // <= 0 approaching pin, > 0 exiting pin
     let pinApproachActive = false;
+    let pinExitingActive = false;
     let pinWantsLow = false;
     for (let pi = 0; pi < resolvedPins.length; pi++) {
       const rp = resolvedPins[pi];
-      const dtSec = Math.abs(curTick - rp.tick) / tickRate;
-      if (dtSec <= rp.windowSec + 0.9) {
-        pinApproachActive = true;
-        const w =
-          dtSec < rp.windowSec
-            ? 0.5 * (1 + Math.cos((Math.PI * dtSec) / Math.max(0.05, rp.windowSec)))
-            : 0;
-        if (w >= activePinW) {
+      const signedSec = (curTick - rp.tick) / tickRate;
+      const absSec = Math.abs(signedSec);
+      const exitWin = Math.max(0.22, rp.windowSec * 0.35);
+      const activeSpan = signedSec <= 0 ? rp.windowSec + 0.8 : rp.windowSec + 0.9;
+      if (absSec <= activeSpan) {
+        let w = 0;
+        if (signedSec <= 0 && -signedSec < rp.windowSec) {
+          const c = 0.5 * (1 + Math.cos((Math.PI * (-signedSec)) / Math.max(0.05, rp.windowSec)));
+          w = c * c; // sharp peak at pin.tick, smooth gradual anticipation
+        } else if (signedSec > 0 && signedSec < exitWin) {
+          const c = 0.5 * (1 + Math.cos((Math.PI * signedSec) / exitWin));
+          w = c * c; // fast smooth release so drone flies THROUGH the pin without sticking
+        }
+        if (signedSec <= 0.08 && -signedSec <= rp.windowSec + 0.8) {
+          pinApproachActive = true;
+        }
+        if (signedSec > 0.04 && signedSec <= rp.windowSec + 0.9) {
+          pinExitingActive = true;
+        }
+        if (!activePin || w > activePinW || (w === activePinW && absSec < Math.abs(pinSignedSec))) {
           activePin = rp;
           activePinW = w;
+          pinSignedSec = signedSec;
           pinWantsLow = rp.pos[1] < r[1] - 32;
         }
       }
@@ -163,7 +178,12 @@ export function planContinuousFlight(collider: BspCollider, start: number, x: Fl
     const rightX = -fwdZ;
     const rightZ = fwdX;
 
-    const pinBoost = activePin && activePin.strict && (activePinW > 0.02 || pinApproachActive) ? 1.55 : pinApproachActive ? 1.25 : 1.0;
+    const pinBoost =
+      activePin && activePin.strict && (activePinW > 0.02 || pinApproachActive || pinExitingActive)
+        ? 1.55
+        : pinApproachActive || pinExitingActive
+          ? 1.3
+          : 1.0;
     const limit = Math.min(4800 * dt, (650 * dt + 1.55 * runnerStep) * pinBoost);
     const candidates: Point[] = [];
     function offer(p: Point) {
@@ -216,13 +236,11 @@ export function planContinuousFlight(collider: BspCollider, start: number, x: Fl
     }
 
     // Open-air high/level candidates so long jumps don't force the drone to film from underneath
-    if (!confined && (desired[1] < r[1] - 18 || r[1] - prevR[1] > 6)) {
-      const midDist = (tuning.near + tuning.far) * 0.5;
+    if (!confined && !activePin && (desired[1] < r[1] - 24 || r[1] - prevR[1] > 10)) {
       const azBase = Math.atan2(desired[2] - r[2], desired[0] - r[0]);
-      for (const da of [0, Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2]) {
+      for (const da of [0, Math.PI / 3, -Math.PI / 3]) {
         const a = azBase + da;
-        buffered([r[0] + tuning.near * Math.cos(a), r[1] + 56, r[2] + tuning.near * Math.sin(a)]);
-        buffered([r[0] + midDist * Math.cos(a), r[1] + 110, r[2] + midDist * Math.sin(a)]);
+        buffered([r[0] + tuning.near * Math.cos(a), r[1] + 92, r[2] + tuning.near * Math.sin(a)]);
       }
     }
 
@@ -276,29 +294,39 @@ export function planContinuousFlight(collider: BspCollider, start: number, x: Fl
       }
     }
 
-    // Guided Drone Pin candidate injection (target + smooth stepping stones into/out of pin)
+    // Guided Drone Pin candidate injection:
+    // - Approaching / at pin: pull smoothly toward pinP
+    // - Exiting pin (curTick > pin.tick): smoothly sweep back toward desired without parking at pinP
     if (pinApproachActive && activePin) {
       const pinP = activePin.pos;
       buffered(pinP);
-      for (const f of [0.25, 0.5, 0.75]) {
-        buffered(mix(desired, pinP, f));
-      }
+      buffered(mix(desired, pinP, 0.5));
       if (parents) {
-        for (const prev of parents.slice(0, 6)) {
+        for (const prev of parents.slice(0, 4)) {
           const lenToPin = distance(prev.pos, pinP);
           if (lenToPin > 1) {
             const stepFrac = Math.min(1, (limit * 0.92) / lenToPin);
-            const stepPt = mix(prev.pos, pinP, stepFrac);
-            buffered(stepPt);
-            if (stepFrac < 0.9) buffered(mix(prev.pos, pinP, stepFrac * 0.5));
+            buffered(mix(prev.pos, pinP, stepFrac));
+            if (stepFrac < 0.85) buffered(mix(prev.pos, pinP, stepFrac * 0.5));
           }
+        }
+      }
+    }
+    if (pinExitingActive && parents) {
+      for (const prev of parents.slice(0, 4)) {
+        const lenToDesired = distance(prev.pos, desired);
+        if (lenToDesired > 4) {
+          const stepFrac = Math.min(1, (limit * 0.92) / lenToDesired);
+          buffered(mix(prev.pos, desired, stepFrac));
+          if (stepFrac < 0.85) buffered(mix(prev.pos, desired, stepFrac * 0.55));
         }
       }
     }
 
     if (parents) {
       for (const prev of parents.slice(0, 6)) {
-        offer(prev.pos);
+        // Avoid offering a stationary self-loop while exiting a pin so the drone flows cleanly forward
+        if (!pinExitingActive) offer(prev.pos);
         // Intermediate steps let the drone regain the shot after a temporary occlusion.
         const len = distance(prev.pos, desired);
         if (len > limit) offer(mix(prev.pos, desired, limit / len));
@@ -334,7 +362,9 @@ export function planContinuousFlight(collider: BspCollider, start: number, x: Fl
       if (!parents && !visible && collider.classifyPoint(...p) !== POINT_OPEN) continue;
       const gap = clearance(p, tuning.wallBuffer);
       const distToR = distance(p, r);
-      const pinTetherRelax = activePin && activePin.strict ? 1 - 0.78 * activePinW : 1 - 0.35 * activePinW;
+      // Only relax runner follow tether while approaching/passing the pin; restore full follow on exit
+      const pinRelaxW = pinSignedSec > 0.05 ? activePinW * 0.25 : activePinW;
+      const pinTetherRelax = activePin && activePin.strict ? 1 - 0.78 * pinRelaxW : 1 - 0.35 * pinRelaxW;
       const angleTetherRelax = activeAngle !== 'auto' ? 1 - 0.7 * activeAngleW : 1;
       const desiredRelax = Math.min(pinTetherRelax, angleTetherRelax);
       let cost = distance(p, desired) ** 2 * 0.003 * desiredRelax
@@ -347,9 +377,9 @@ export function planContinuousFlight(collider: BspCollider, start: number, x: Fl
         cost += 2600 * under * under;
       }
 
-      // Guided Drone Pin attraction cost (raised-cosine bell around pin.tick)
+      // Guided Drone Pin attraction cost (sharp asymmetric bell: pulls cleanly into pin, releases fast on exit)
       if (activePin && activePinW > 0.001) {
-        const pinPull = activePin.strict ? 0.95 : 0.16;
+        const pinPull = activePin.strict ? 1.15 : 0.22;
         const dPin = distance(p, activePin.pos);
         cost += pinPull * activePinW * dPin * dPin;
       }
@@ -426,8 +456,16 @@ export function planContinuousFlight(collider: BspCollider, start: number, x: Fl
       }
       if (!parents || parent >= 0) options.push({ pos: p, cost: parents ? best : dt * cost, parent, velocity });
     }
-    // Retain several distinct routes, including shoulders on opposite sides of a bend.
-    const row = options.sort((a, b) => a.cost - b.cost);
+    // Retain diverse top frontier routes (keeps opposite bend shoulders while preventing O(N^2) blowup).
+    options.sort((a, b) => a.cost - b.cost);
+    const row: State[] = [];
+    const MAX_FRONTIER = 16;
+    for (let k = 0; k < options.length && row.length < MAX_FRONTIER; k++) {
+      const opt = options[k];
+      if (row.length < 5 || !row.some((kept) => distance(kept.pos, opt.pos) < 28)) {
+        row.push(opt);
+      }
+    }
     if (!row.length) {
       if (parents) row.push({ ...parents[0], parent: 0, velocity: [0, 0, 0] });
       else row.push({ pos: candidates[0] ?? desired, cost: 0, parent: -1, velocity: [0, 0, 0] });
