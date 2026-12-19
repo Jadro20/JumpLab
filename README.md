@@ -6,14 +6,14 @@
 
 **A fast, self-contained local 3D Team Fortress 2 jump demo viewer & cinematic drone camera studio.**
 
-![v1.3.0](https://img.shields.io/badge/v1.3.0-f59e0b?style=flat-square)
+![v1.4.0](https://img.shields.io/badge/v1.4.0-f59e0b?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/license-MIT-22c55e?style=flat-square)
 ![Windows x64](https://img.shields.io/badge/Windows-x64-3b82f6?style=flat-square)
 ![Made by Jadro](https://img.shields.io/badge/made_by-Jadro-5865F2?style=flat-square&logo=discord&logoColor=white)
 
 <br />
 
-[![Download JumpLab v1.3.0 for Windows](docs/assets/download-windows.svg)](https://github.com/Jadro20/JumpLab/releases/latest)
+[![Download JumpLab v1.4.0 for Windows](docs/assets/download-windows.svg)](https://github.com/Jadro20/JumpLab/releases/latest)
 
 <br />
 
@@ -30,7 +30,7 @@
 > [!IMPORTANT]
 > **Do not click the green `<> Code → Download ZIP` button** — that only downloads raw source code. Download the ready-to-run app from **[Releases (Latest)](https://github.com/Jadro20/JumpLab/releases/latest)** instead.
 
-1. **Download** **`jumplab-v1.3.0-win64.zip`** under **Assets** on **[Releases (Latest)](https://github.com/Jadro20/JumpLab/releases/latest)**.
+1. **Download** **`jumplab-v1.4.0-win64.zip`** under **Assets** on **[Releases (Latest)](https://github.com/Jadro20/JumpLab/releases/latest)**.
 2. **Extract** the ZIP to any folder *(right-click → **Extract All...** — don't launch `.exe` from inside the ZIP preview)*.
 3. **Double-click `jumplab.exe`** *(if Windows SmartScreen prompts, click **More info → Run anyway**)* — JumpLab opens automatically in your browser at `http://localhost:47200`. Keep the small black terminal window running in the background while using the viewer, and close it when finished.
 
@@ -235,7 +235,7 @@ Works on both Windows PowerShell 5.1 and PowerShell 7+:
 # Runs UI, release, drone, audio, and Rust checks, then packages the Windows x64 ZIP + SHA-256.
 powershell -ExecutionPolicy Bypass -File .\scripts\release.ps1
 ```
-The release script builds in `target/win64-package` so a running local viewer stays undisturbed, and outputs `dist/jumplab-v1.3.0-win64.zip` alongside its `.sha256` checksum. Move both files before repackaging the same version.
+The release script builds in `target/win64-package` so a running local viewer stays undisturbed, and outputs `dist/jumplab-v1.4.0-win64.zip` alongside its `.sha256` checksum. Move both files before repackaging the same version.
 
 To build just the executable on any platform:
 ```bash

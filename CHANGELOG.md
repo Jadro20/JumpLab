@@ -2,6 +2,29 @@
 
 All notable changes to **JumpLab** will be documented in this file.
 
+## v1.4.0 — 2026-12-19
+
+### TF2-Accurate POV & 3rd-Person Weapons, Animations, Loadouts & Chams
+
+- Overhauled first-person POV viewmodels to use authentic TF2 `c_soldier_arms` / `c_demo_arms` bonemerged with `c_*` weapon models, full draw/idle/fire/reload animations (including hitscan shotgun & melee fire anims), **Viewmodel FOV (`54°–100°`)**, **Minimal viewmodels** (`tf_use_min_viewmodels`), and clean left-hand mirroring.
+- Added full jump loadout detection, POV & 3rd-person models, poses, and VPK firing/explosion sounds for **Shotguns** (Stock, Reserve Shooter, Panic Attack), **Cow Mangler 5000**, **Rocket Jumper**, **Beggar's Bazooka**, **Direct Hit**, **Black Box**, **Liberty Launcher**, **Air Strike**, **Sticky Jumper**, **Scottish Resistance**, **Quickiebomb Launcher**, **Iron Bomber**, **Loose Cannon**, **Loch-n-Load**, and **Market Gardener**.
+- Fixed Valve's high-FOV floating left hand bug on **The Original** by collapsing left-arm skin bones cleanly on `orig` animations.
+- POV hands (`c_soldier_arms` / `c_demo_arms`) now match the POV runner's **Player Chams**, and **Weapon Chams** + **Rocket & Projectile Chams** each have their own independent **Quick Presets**, **Animation Speed**, **Pattern Scale**, **Color Tint**, **Rim Glow**, and **Opacity** controls across all 20 Chams Studio styles. Removed the unused Model Scale setting.
+
+### Drone Studio: Guided Drone Pins, Section Angles & Customizable 3D Path
+
+- Added **Guided Auto Drone Pins** (`P` hotkey) for both V3 and V4: press **`P`** while watching Drone to spawn Free Cam at the drone's exact pose, fly to any vantage point, and press **`P`** again to drop a pin, switch straight back to Drone, rewind 2.5s, and auto-preview.
+- Added **Guide vs Strict** pin strength, configurable lead-in windows, fast asymmetric pin-exit release (no hovering/sticking), per-segment pre-flight caching (~50 ms pin re-solves), per-section **Preferred Angle** overrides (`High / Above`, `Level`, `Side Left/Right`, `Front`, `Behind`), and a default open-air under-shot fix for big long jumps.
+- Replaced the 1px drone path line with a customizable **3D cylindrical tube ribbon** (Thickness, Opacity, Solid / Speed / Height color modes, X-Ray through walls, direction chevrons, and 3D pin beacons).
+- Promoted Pins, Angles, and 3D Path controls to the unified persistent **Drone Studio** drawer alongside editable 3D **Keyframes**, **Speed-Ramping Curves**, and one-click **Bake Auto Drone → Keyframes**. Fixed Free Cam transitions from Drone, Chase, POV + Ghost, and Dual POV so the camera always stays right where you were looking.
+
+### Export Studio, Render Engine 2.0, Tempus Power-Ups & Update Notifier
+
+- Added pure-TS **MP4 (H.264 + AAC)** export with automatic VP9 WebM fallback, one-click **4K PNG Thumbnail** capture, persisted export preferences, resolution-scaled **Burn-In HUD & 3D Nametags**, and a toggleable F1-style **Live Race Standings Tower**.
+- Added **Render Engine 2.0** post-processing (**Selective Bloom**, **Depth of Field** with auto-focus, and HLAE-style multi-subframe **Shutter-Angle Motion Blur**) plus the **Multi-Shot Jump Movie Sequencer** with one-click **Auto-Build Highlight Reel**.
+- Added a live **Recent WRs** feed (`/api/tempus/activity`) and one-click **Top 5 / Top 10 / Top 20** demo staging to the **Tempus Browser**.
+- Added non-blocking **Automatic GitHub Release Update Notifications** (Main Menu banner, replay toast, toolbar badge, What's New modal, and Settings → System controls).
+
 ## v1.3.0 — 2026-12-14
 
 ### Chams Studio & Player Customizations
