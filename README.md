@@ -53,14 +53,38 @@ Pick **Browse Tempus**, **Record ID**, or **Local file** (or drag-and-drop a `.d
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/chams-studio.png" alt="Chams Studio 20 Stylized WebGL2 Player Shaders and Through-Walls X-Ray" />
+      <img src="docs/screenshots/drone-studio-pins.png" alt="Drone Studio with Guided Drone Pins, Customizable 3D Path Ribbon, and Live Race Standings Tower" />
       <br />
-      <strong>Chams Studio (20 Live GLSL Shaders &amp; X-Ray)</strong> — Customize TF2 models, hats, weapons, and silhouettes with 20 real-time shaders (<strong>Galaxy</strong>, <strong>Iridescent</strong>, <strong>Energy</strong>, <strong>Neon</strong>, <strong>Circuit</strong>, <strong>Water Flow</strong>, <strong>Plasma</strong>, <strong>Pearl</strong>, <strong>Latex</strong>, <strong>Toxic</strong>, <strong>Glitch</strong>, <strong>Scanline</strong>, and more), universal <strong>Through-Walls X-Ray</strong> (<code>X</code>), accent colors, and 8 one-click presets.
+      <strong>Drone Studio, Guided Pins (<code>P</code>) &amp; Live Standings Tower</strong> — Press <code>P</code> while watching Drone to spawn Free Cam at the drone's exact pose, fly to any angle, and press <code>P</code> again to drop a pin &amp; auto-preview. Customize thick <strong>3D drone path ribbons</strong> (width, opacity, Solid / Speed / Height gradients, X-Ray, 3D pin beacons), set per-section <strong>Preferred Angles</strong>, and toggle the F1-style <strong>Live Race Standings Tower</strong>.
     </td>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/chams-per-runner.png" alt="Per-Runner Mixed Chams Overrides and Auto Drone v4 Motion Profiles" />
+      <img src="docs/screenshots/pov-weapon-chams.png" alt="TF2-Accurate POV Viewmodels with Player Chams on Hands and Independent Weapon and Rocket Chams" />
       <br />
-      <strong>Per-Runner Chams &amp; Auto Drone v4 Motion</strong> — Mix and match any of the 20 Chams styles per individual runner, keep REF as Standard TF2 or apply globally in one click, and tune <strong>Auto Drone v4</strong> with <strong>Steady / Glide / Responsive</strong> motion profiles and seamless moving-teleport transitions.
+      <strong>TF2-Accurate POV Weapons, Loadouts &amp; Weapon/Rocket Chams</strong> — Authentic <code>c_soldier_arms</code> / <code>c_demo_arms</code> + bonemerged jump loadouts (<strong>Shotguns</strong>, <strong>Cow Mangler 5000</strong>, <strong>Rocket/Sticky Jumper</strong>, <strong>Beggar's</strong>, <strong>Iron Bomber</strong>, <strong>Loose Cannon</strong> &amp; VPK sounds), Viewmodel FOV (<code>54°–100°</code>), Minmode, Original high-FOV left-hand fix, <strong>Player Chams on POV hands</strong>, and independent <strong>Weapon &amp; Rocket Chams</strong> presets and sliders.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/export-studio.png" alt="1440p and 4K MP4 and WebM Export Studio with Burn-In HUD, Motion Blur, and 4K PNG Thumbnails" />
+      <br />
+      <strong>1440p / 4K MP4 &amp; WebM Export Studio + Burn-In HUD</strong> — Render zero-frame-drop BT.709 <strong>MP4 (H.264 + AAC)</strong> or <strong>VP9/AV1 WebM</strong> up to 4K 120fps with HLAE-style <strong>Shutter-Angle Motion Blur</strong> (<code>4×–16×</code>), selectable <strong>Burn-In Overlays</strong> (JumpHUD, Dual POV, 3D Nametags, Standings Tower), persisted settings, and one-click <strong>4K PNG Thumbnails</strong>.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/movie-sequencer.png" alt="Multi-Shot Jump Movie Sequencer and Auto-Build Highlight Reel" />
+      <br />
+      <strong>Multi-Shot Movie Sequencer &amp; Auto-Build Highlight Reel</strong> — Chain ordered camera cuts, playback speeds, and per-shot overrides on one visual timeline, click <strong>Auto-Build Highlight Reel</strong> to generate a multi-shot edit from detected race highlights, preview seamlessly, and export one stitched movie or batch clips.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/chams-studio.png" alt="Chams Studio 20 Stylized WebGL2 Player Shaders and Through-Walls X-Ray" />
+      <br />
+      <strong>Chams Studio (20 Live GLSL Shaders &amp; X-Ray)</strong> — Customize TF2 models, hats, POV hands, weapons, rockets, and silhouettes with 20 real-time shaders (<strong>Galaxy</strong>, <strong>Iridescent</strong>, <strong>Energy</strong>, <strong>Neon</strong>, <strong>Circuit</strong>, <strong>Water Flow</strong>, <strong>Plasma</strong>, <strong>Pearl</strong>, <strong>Latex</strong>, <strong>Toxic</strong>, <strong>Glitch</strong>, <strong>Scanline</strong>, and more), universal <strong>Through-Walls X-Ray</strong> (<code>X</code>), and per-runner overrides.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/tempus-recent-wrs.png" alt="Tempus Browser Live Recent WRs Feed and One-Click Top 5, 10, 20 Staging" />
+      <br />
+      <strong>Tempus Browser: Recent WRs Feed &amp; Top 5 / 10 / 20 Staging</strong> — Watch live Soldier &amp; Demo map, course, and bonus WRs from Tempus with one-click <strong>Open</strong> / <strong>Stage</strong>, grab the <strong>Top 5 / Top 10 / Top 20</strong> runs with demos in one click, paste Record IDs, or drop local <code>.dem</code> / <code>.bsp</code> files.
     </td>
   </tr>
   <tr>
@@ -72,19 +96,7 @@ Pick **Browse Tempus**, **Record ID**, or **Local file** (or drag-and-drop a `.d
     <td width="50%" valign="top">
       <img src="docs/screenshots/highlights.png" alt="Automatic Race Highlights and Timeline Markers" />
       <br />
-      <strong>Automatic Race Highlights &amp; Timeline Markers</strong> — Automatically indexes overtakes, close battles, sync jumps, speed peaks, and photo finishes. Filter colored timeline diamonds or the Highlights panel, tune lead-in (<code>0–5s</code>), and one-click loop any moment straight into Export.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <img src="docs/screenshots/export-studio.png" alt="1440p and 4K Video Export Studio and TF2 Audio" />
-      <br />
-      <strong>1440p / 4K Video Export Studio &amp; TF2 Audio</strong> — Render zero-frame-drop BT.709 VP9/AV1 videos up to 4K 120fps with 48 kHz Opus TF2 rocket/sticky audio and automatic scene/drone preparation, or use <strong>Quick Live Record</strong> with optional watermark badge and one-click YouTube credit copy.
-    </td>
-    <td width="50%" valign="top">
-      <img src="docs/screenshots/rocket-pov.png" alt="Auto Drone v3 and v4 with Rocket POV" />
-      <br />
-      <strong>Auto Drone v3/v4 &amp; Rocket POV</strong> — Predictive BSP-aware spline camera director (<strong>v3 Director</strong> &amp; <strong>v4 Race</strong>) with automatic sync-rocket shoulder cameras (<strong>Original</strong> &amp; <strong>Wide</strong>), dense smoke plumes, fire-and-smoke bursts, and clickable sync cues.
+      <strong>Automatic Race Highlights &amp; Timeline Markers</strong> — Automatically indexes overtakes, close battles, sync jumps, speed peaks, and photo finishes. Filter colored timeline diamonds or the Highlights panel, tune lead-in (<code>0–5s</code>), and one-click loop any moment straight into Export or the Movie Sequencer.
     </td>
   </tr>
   <tr>
@@ -96,19 +108,19 @@ Pick **Browse Tempus**, **Record ID**, or **Local file** (or drag-and-drop a `.d
     <td width="50%" valign="top">
       <img src="docs/screenshots/dual-pov.png" alt="Side-by-Side and Stacked Dual POV Comparison" />
       <br />
-      <strong>Side-by-Side &amp; Stacked Dual POV</strong> — Compare two runs in lockstep on one shared WebGL map with detailed TF2 viewmodels, skins/sheens/unusuals, live speed &amp; time deltas, opponent ghosts, centered crosshairs, and Shot Cadence HUD.
+      <strong>Side-by-Side &amp; Stacked Dual POV</strong> — Compare two runs in lockstep on one shared WebGL map with TF2-accurate POV viewmodels, weapon/hand chams, live speed &amp; time deltas, opponent ghosts, centered crosshairs, and Shot Cadence HUD.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/workspace-start.png" alt="Replay Start Screen and Local Library" />
+      <img src="docs/screenshots/rocket-pov.png" alt="Auto Drone v3 and v4 with Rocket POV" />
       <br />
-      <strong>Replay Start Screen &amp; Local Library</strong> — Browse Tempus leaderboards with live relative run ages, paste Record IDs, drop local <code>.dem</code> / <code>.bsp</code> files, filter cached runs (<code>soldier apex</code>), or click <strong>Compare</strong> to pair two runs on the same map.
+      <strong>Auto Drone v3/v4 &amp; Rocket POV</strong> — Predictive BSP-aware spline camera director (<strong>v3 Director</strong> &amp; <strong>v4 Race</strong>) with automatic sync-rocket shoulder cameras (<strong>Original</strong> &amp; <strong>Wide</strong>), dense smoke plumes, fire-and-smoke bursts, and clickable sync cues.
     </td>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/workspace-settings.png" alt="Searchable 9-Category Settings and Performance Presets" />
+      <img src="docs/screenshots/workspace-settings.png" alt="Searchable 9-Category Settings, Performance Profiles, and Automatic Updates" />
       <br />
-      <strong>Searchable 9-Category Settings &amp; Performance Presets</strong> — Press <code>/</code> to search across 9 categories and 21 pages, dock Settings left or right while editing live, and switch between <strong>Low / Balanced / High / Ultra</strong> graphics profiles with one-click <strong>Restore custom mix</strong>.
+      <strong>Searchable Settings, Performance Profiles &amp; Auto-Updates</strong> — Press <code>/</code> to search across 9 categories and 21 pages, switch between <strong>Low / Balanced / High / Ultra</strong> graphics profiles, and receive automatic in-app GitHub Release update notifications with one-click ZIP downloads.
     </td>
   </tr>
 </table>
@@ -120,6 +132,7 @@ Pick **Browse Tempus**, **Record ID**, or **Local file** (or drag-and-drop a `.d
 - **1 WebGL Context, 1 Map in GPU Memory:** Built with **Rust** (`axum`, `tf-demo-parser`, `vbsp`, `rust-embed`) and **TypeScript + Three.js (WebGL2) + React + Tailwind CSS**. Side-by-side and stacked Dual POV render both cameras from one shared 3D world using scissor viewports.
 - **Pre-Sliced `.syncrun` Tracks & Zero-Drift 66.67 Hz Clock:** Parses Tempus STV `.dem` files once on the local Rust backend and caches compact binary tracks for `<1 ms` scrubbing, ±1 tick stepping, reverse playback, `0.05×–4×` speeds, A–B looping, and up to **100 runner slots**.
 - **Source Lightmapped Maps & Open-Sky Occlusion:** Compiles `.bsp` brushes, displacements, and `LUMP_LIGHTING` / `LUMP_LIGHTING_HDR` lightmaps from embedded BSP pakfiles, local Steam TF2 VPKs, or FastDL `.bsp.bz2` mirrors, depth-occluding `SKY`/`SKY2D` brushes so stacked rooms on layered maps like `jump_odyssey` never bleed through.
+- **Export Studio, Burn-In HUD & Auto-Updates:** Export zero-frame-drop **MP4 (H.264 + AAC)** or **WebM (VP9/AV1)** up to 4K 120fps with HLAE-style **Shutter-Angle Motion Blur**, optional **Burn-In HUD** overlays, **4K PNG Thumbnails**, and **Multi-Shot Movie Sequencing**. Non-blocking startup checks notify you inside the app whenever a new GitHub Release drops.
 - **Recording Readiness & Performance Profiles:** Both **Studio Render** and **Quick Live Record** wait for scene assets, the requested drone flight, and enabled audio (with progress and cancellation). **View → Performance** switches between **Low**, **Balanced**, **High** *(default)*, and **Ultra** with preview resolution scaling (`50%–150%`) and **Restore custom mix**.
 
 ---
@@ -128,7 +141,7 @@ Pick **Browse Tempus**, **Record ID**, or **Local file** (or drag-and-drop a `.d
 
 ### Weapons, Skins, Trails & Rocket FX
 Open **Settings** (dock left or right for live preview) or use **View** in the top bar for quick toggles:
-- **Detailed TF2 POV Weapons & Finishes:** Stock Rocket Launcher, Original, and Demoman Grenade/Sticky Launcher meshes and hands from local TF2 files (with lightweight fallback). Apply **Australium**, **Jungle**, **Desert**, **Brushed brass**, **Arctic camo**, or **Tiger stripe** finishes, any of the 7 **Killstreak sheens** (including **Team Shine**), and **Hot / Cool / Isotope** weapon unusuals — all synced to the replay clock even while paused or scrubbed.
+- **TF2-Accurate POV & 3rd-Person Weapons, Animations & Chams:** Authentic `c_soldier_arms` / `c_demo_arms` bonemerged with full jump loadouts (**Rocket Launcher**, **Original** with high-FOV floating left-hand fix, **Rocket Jumper**, **Cow Mangler 5000**, **Beggar's Bazooka**, **Direct Hit**, **Black Box**, **Liberty Launcher**, **Air Strike**, **Stock Shotgun**, **Reserve Shooter**, **Panic Attack**, **Stickybomb Launcher**, **Sticky Jumper**, **Scottish Resistance**, **Quickiebomb**, **Grenade Launcher**, **Iron Bomber**, **Loose Cannon**, **Loch-n-Load**, and **Market Gardener**) plus draw/idle/fire/reload animations, **Viewmodel FOV (`54°–100°`)**, and **Minimal viewmodels**. Apply TF2 finishes, Killstreak sheens, and weapon unusuals — or customize **Player Chams** (including POV hands), **Weapon Chams**, and **Rocket & Projectile Chams** independently with their own presets, animation speed, pattern scale, tint, rim glow, and opacity.
 - **Independent Trails & Tracers:** Toggle player movement ribbons (**Trails**) independently from aim lines, projectile arcs, and impact marks (**Tracers**) between `10s`, `Full`, and `Off`.
 - **Rocket Smoke & Explosion Styles:**
 
@@ -153,12 +166,15 @@ Master volume defaults to **5%**. Open **Mix** in the top bar (or press **`M`** 
 
 ---
 
-## Automatic Drone Camera (`v3` Director & `v4` Race)
+## Drone Studio & Automatic Drone Camera (`v3` Director & `v4` Race)
 
-In **Shared Race**, switch to **Drone** (or click the Drone icon on any runner) to fly automatically through the map:
+In **Shared Race**, switch to **Drone** (or open **Drone Studio** in the top-right bar) to direct or customize automated camera flights:
 
-- **`v3` (Director — default):** Single-runner predictive spline planner with **Cinematic / Tight / Wide** framing, **Rocket POV** sync cues, custom shot tuning, planned path preview, and per-section distance overrides. *(Legacy saved profiles automatically migrate to `v3`.)*
-- **`v4` (Race):** Multi-runner race director with **First place** (automatic overtake confirmation, **Minimum shot** hold, seamless moving-teleport matching, and optional **Frame two close runners**) and **Follow player**, **Steady / Glide / Responsive** motion profiles, adaptive exponential wall clearance, Sync Lab offset awareness, and planned path preview. Expand **Race settings & path** in the Drone dock or read the **[Auto Drone v4 Guide & Replay Checks](docs/drone-v4.md)**.
+- **Guided Drone Pins (`P` hotkey):** Press **`P`** while watching Drone to pause, reveal the thick 3D path, and spawn Free Cam at the drone's exact pose. Fly to any vantage point and press **`P`** again to drop a pin, switch straight back to Drone, rewind 2.5s, and auto-preview — with **Guide / Strict** strength, adjustable lead-in windows, fast asymmetric exit release, and ~50 ms cached re-solves.
+- **Section Angle Overrides & Customizable 3D Path:** Tag any time range with a **Preferred Angle** (`High / Above`, `Level`, `Side Left/Right`, `Front`, `Behind`), and style the 3D planned drone trajectory ribbon (width `2–18u`, opacity, **Solid / Speed / Height** color modes, X-Ray through walls, direction chevrons, and 3D pin beacons).
+- **Keyframes, Speed-Ramping & Bake Drone:** Edit 3D spline keyframes (roll, Look-At runner tracking, FOV, easing), shape variable **Speed-Ramping** curves synced with audio and offline export, or click **Bake Auto Drone → Keyframes** to convert any V3/V4 segment into editable keyframes.
+- **`v3` (Director — default):** Single-runner predictive spline planner with **Cinematic / Tight / Wide** framing, **Rocket POV** sync cues, custom shot tuning, Guided Pins, and per-section angle/distance overrides.
+- **`v4` (Race):** Multi-runner race director with **First place** (automatic overtake confirmation, **Minimum shot** hold, seamless moving-teleport matching, and optional **Frame two close runners**) and **Follow player**, **Steady / Glide / Responsive** motion profiles, Guided Pins, adaptive exponential wall clearance, and Sync Lab offset awareness. See the **[Auto Drone v4 Guide & Replay Checks](docs/drone-v4.md)**.
 
 | V3 preset | Torso distance sweet spot (1×) | Preferred wall clearance | Preferred angle from behind |
 | --- | ---: | ---: | ---: |
@@ -205,9 +221,10 @@ Press **`?`** outside a text field (or click **`?`** in the top bar) to open the
 | **`←`** / **`→`** | Seek −0.5s / +0.5s *(`Shift`: ±2.0s)* | **`S`** | Sync unlocked runners to current 3D position |
 | **`R`** / **`Shift+R`** | Run start (`t = 0`) / Replay Strat Start (`T₀`) | **`Y`** | Toggle **Sync Lab** |
 | **`I`** / **`O`** | Set A–B Loop In / Out points | **`[`** / **`]`** | Nudge selected Sync Lab runner −1 / +1 tick *(`Shift`: ±10t)* |
-| **`/`** | Search settings (`↑` / `↓`, `Enter`) | **`K`** | Add Free-Cam spline keyframe |
-| **`?`** / **`Esc`** | Shortcuts guide / Clear search or close panel | **`M`** | Mute / Unmute replay audio |
-| **`H`** / **`X`** | Toggle Clean HUD / X-Ray | **`N`** / **`B`** | Toggle 3D Nametags / Bookmarks |
+| **`/`** | Search settings (`↑` / `↓`, `Enter`) | **`P`** | Fly & Place **Drone Pin** / Drop & Auto-Preview in Drone |
+| **`K`** | Add Free-Cam spline keyframe | **`M`** | Mute / Unmute replay audio |
+| **`?`** / **`Esc`** | Shortcuts guide / Clear search or close panel | **`N`** / **`B`** | Toggle 3D Nametags / Bookmarks |
+| **`H`** / **`X`** | Toggle Clean HUD / X-Ray | | |
 
 ---
 
